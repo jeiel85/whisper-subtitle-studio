@@ -17,9 +17,12 @@ The core pipeline is usable without GUI or model packages for deterministic subt
 remote translation adapters. `faster-whisper` is intentionally optional so the application can start
 and provide actionable diagnostics before the model runtime is installed.
 
+The GUI can optionally create Korean subtitles through an OpenAI-compatible translation provider.
+Configure its base URL, model and API key in **번역 Provider 설정**. Translation is disabled until all
+three are configured; the API key is protected with Windows DPAPI and only subtitle text is sent.
+
 ## Privacy
 
 Media and transcript data stay local. Remote translation is opt-in and sends only subtitle text.
 Secrets are stored with Windows DPAPI when available; the non-Windows fallback is deliberately refused
 for production use rather than silently storing API keys in plaintext.
-
