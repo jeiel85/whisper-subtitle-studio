@@ -460,10 +460,12 @@ def run_gui() -> int:
             actions = QHBoxLayout()
             model_choice = self._combo(["tiny", "base", "small", "medium", "large-v3"], 2)
             install_whisper = QPushButton("Whisper 모델 준비")
+            delete_whisper = QPushButton("선택 모델 삭제")
             install_ffmpeg = QPushButton("FFmpeg 준비")
             install_local = QPushButton("로컬 번역 준비")
             actions.addWidget(model_choice)
             actions.addWidget(install_whisper)
+            actions.addWidget(delete_whisper)
             actions.addWidget(install_ffmpeg)
             actions.addWidget(install_local)
             layout.addLayout(actions)
@@ -492,7 +494,30 @@ def run_gui() -> int:
                 finally:
                     dialog.setEnabled(True)
 
+            def delete_selected_model() -> None:
+                model_id = model_choice.currentText()
+                target = application.paths.root / "models" / "whisper" / f"models--Systran--faster-whisper-{model_id}"
+                if not target.is_dir():
+                    QMessageBox.information(dialog, "모델 삭제", f"{model_id} 모델은 설치되어 있지 않습니다.")
+                    return
+                confirmed = QMessageBox.question(
+                    dialog, "모델 삭제", f"{model_id} 모델 캐시를 삭제할까요? 다음 생성 시 다시 다운로드됩니다.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                ) == QMessageBox.StandardButton.Yes
+                if not confirmed:
+                    return
+                try:
+                    import shutil
+
+                    shutil.rmtree(target)
+                    refresh()
+                    self.statusBar().showMessage(f"{model_id} 모델 삭제 완료")
+                except OSError as exc:
+                    QMessageBox.warning(dialog, "모델 삭제 실패", str(exc))
+
             install_whisper.clicked.connect(lambda: perform("Whisper 모델 준비", lambda: application.models.ensure(model_choice.currentText())))
+            delete_whisper.clicked.connect(delete_selected_model)
             install_ffmpeg.clicked.connect(lambda: perform("FFmpeg 준비", application.prepare_media_runtime))
             install_local.clicked.connect(lambda: perform("로컬 번역 준비", lambda: (application.prepare_llama_runtime(), application.translation_models.ensure("qwen3-0.6b-q8"))))
             refresh()
