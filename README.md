@@ -26,3 +26,9 @@ three are configured; the API key is protected with Windows DPAPI and only subti
 Media and transcript data stay local. Remote translation is opt-in and sends only subtitle text.
 Secrets are stored with Windows DPAPI when available; the non-Windows fallback is deliberately refused
 for production use rather than silently storing API keys in plaintext.
+
+## Distribution
+
+The release workflow creates a GUI-only Windows onedir application, a portable ZIP and
+an Inno Setup installer. `THIRD_PARTY_NOTICES.md` lists bundled and catalog-managed
+components; model weights are downloaded separately and are not embedded in the executable.
