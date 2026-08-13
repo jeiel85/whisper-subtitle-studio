@@ -5,6 +5,7 @@ from threading import Event, Lock
 from uuid import uuid4
 
 from whisper_subtitle.jobs.state import JobState, transition
+from whisper_subtitle.persistence.database import Database
 
 
 @dataclass
@@ -19,14 +20,16 @@ class Job:
 
 
 class JobQueue:
-    def __init__(self) -> None:
+    def __init__(self, database: Database | None = None) -> None:
         self._jobs: list[Job] = []
         self._lock = Lock()
+        self._database = database
 
     def add(self, source: str) -> Job:
         job = Job(source)
         with self._lock:
             self._jobs.append(job)
+            self._persist(job)
         return job
 
     def snapshot(self) -> list[Job]:
@@ -36,6 +39,7 @@ class JobQueue:
     def set_state(self, job: Job, target: JobState) -> None:
         with self._lock:
             job.state = transition(job.state, target)
+            self._persist(job)
 
     def request_cancel(self, job: Job) -> None:
         job.cancel.set()
@@ -51,3 +55,19 @@ class JobQueue:
         job.pause.clear()
         if job.state == JobState.PAUSED:
             self.set_state(job, JobState.RUNNING)
+
+    def recover(self) -> list[Job]:
+        if not self._database:
+            return []
+        recovered: list[Job] = []
+        for row in self._database.recoverable_jobs():
+            state = JobState.QUEUED if row["state"] == JobState.RUNNING.value else JobState(row["state"])
+            job = Job(str(row["source_path"]), str(row["id"]), state, error=row["error_code"])
+            recovered.append(job)
+        with self._lock:
+            self._jobs.extend(recovered)
+        return recovered
+
+    def _persist(self, job: Job) -> None:
+        if self._database:
+            self._database.save_job(job.id, job.source, job.state, error_code=job.error)

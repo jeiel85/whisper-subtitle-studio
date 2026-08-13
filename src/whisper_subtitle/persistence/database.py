@@ -4,6 +4,8 @@ import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
+from whisper_subtitle.jobs.state import JobState
+
 
 class Database:
     def __init__(self, path: Path) -> None:
@@ -61,3 +63,14 @@ class Database:
             "SELECT source_term,target_term,case_sensitive FROM glossary WHERE source_language=? AND target_language=? AND enabled=1",
             (source_language, target_language),
         ))
+
+    def save_job(self, job_id: str, source_path: str, state: JobState, checkpoint: str | None = None, error_code: str | None = None) -> None:
+        self.connection.execute(
+            """INSERT INTO jobs(id,source_path,state,checkpoint,error_code) VALUES(?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET state=excluded.state,checkpoint=excluded.checkpoint,error_code=excluded.error_code,updated_at=CURRENT_TIMESTAMP""",
+            (job_id, source_path, state.value, checkpoint, error_code),
+        )
+        self.connection.commit()
+
+    def recoverable_jobs(self) -> Iterator[sqlite3.Row]:
+        return iter(self.connection.execute("SELECT * FROM jobs WHERE state IN ('queued','running','paused','failed') ORDER BY updated_at"))
