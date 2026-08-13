@@ -53,7 +53,11 @@ class OpenAICompatibleTranslator:
             },
             ensure_ascii=False,
         )
-        system = "Translate subtitle segments. Preserve every id. Return only JSON: {segments:[{id,translation}]}"
+        system = (
+            "Translate subtitle segments. Preserve every id. "
+            f"Style instructions: {request.style}. "
+            "Return only JSON: {segments:[{id,translation}]}"
+        )
         try:
             response = await self._post_with_retry(
                 {

@@ -22,6 +22,7 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
     from PySide6.QtMultimediaWidgets import QVideoWidget
     from PySide6.QtWidgets import (
         QDialog,
+        QFileDialog,
         QHBoxLayout,
         QLabel,
         QMessageBox,
@@ -154,14 +155,18 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
     retranscribe = QPushButton("선택 재인식")
     retranslate = QPushButton("선택 재번역")
     approve_memory = QPushButton("번역 메모리 승인")
+    previous = QPushButton("이전 자막")
+    next_segment = QPushButton("다음 자막")
     undo = QPushButton("실행 취소")
     redo = QPushButton("다시 실행")
     save = QPushButton("프로젝트와 SRT 저장")
+    save_as = QPushButton("다른 이름으로 저장")
     close = QPushButton("닫기")
-    for button in (split, merge, retranscribe, retranslate, approve_memory, undo, redo):
+    for button in (previous, next_segment, split, merge, retranscribe, retranslate, approve_memory, undo, redo):
         buttons.addWidget(button)
     buttons.addStretch()
     buttons.addWidget(save)
+    buttons.addWidget(save_as)
     buttons.addWidget(close)
     layout.addLayout(buttons)
 
@@ -329,6 +334,12 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
         if row is not None:
             player.setPosition(history.segments[row].start_ms)
 
+    def select_relative(offset: int) -> None:
+        row = selected_row()
+        target = 0 if row is None else max(0, min(len(history.segments) - 1, row + offset))
+        table.selectRow(target)
+        seek_selected()
+
     def persist() -> None:
         try:
             apply_pending_edits()
@@ -341,6 +352,21 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
         if any(segment.translated_text for segment in history.segments):
             write_subtitles(subtitle_path(project.source_media, "ko", "srt", project_path.parent), history.segments, "srt")
         dialog.accept()
+
+    def persist_as() -> None:
+        destination, _ = QFileDialog.getSaveFileName(
+            dialog,
+            "프로젝트 다른 이름으로 저장",
+            str(project_path.with_name(project_path.stem + ".copy.subtitle-project.json")),
+            "Subtitle Project (*.subtitle-project.json *.json)",
+        )
+        if not destination:
+            return
+        try:
+            apply_pending_edits()
+            SubtitleProject(project.source_media, project.source_language, history.segments).save(Path(destination))
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(dialog, "다른 이름으로 저장 실패", str(exc))
 
     def undo_edit() -> None:
         history.undo()
@@ -359,10 +385,13 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
     retranscribe.clicked.connect(retranscribe_segment)
     retranslate.clicked.connect(retranslate_segments)
     approve_memory.clicked.connect(approve_selected_memory)
+    previous.clicked.connect(lambda: select_relative(-1))
+    next_segment.clicked.connect(lambda: select_relative(1))
     undo.clicked.connect(undo_edit)
     redo.clicked.connect(redo_edit)
     table.itemDoubleClicked.connect(lambda _: seek_selected())
     save.clicked.connect(persist)
+    save_as.clicked.connect(persist_as)
     close.clicked.connect(dialog.reject)
     refresh()
     dialog.exec()

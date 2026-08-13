@@ -20,5 +20,7 @@ def test_translation_service_caches_approved_results(tmp_path: Path) -> None:
     segments = [SubtitleSegment(1, 0, 1000, "hello", "en")]
     result = asyncio.run(TranslationService(FakeProvider(), database).translate(segments))
     assert result[0].translated_text == "번역 hello"
+    assert database.lookup_translation("en", "ko", "hello") is None
+    database.remember_translation("en", "ko", "hello", "번역 hello", approved=True)
     assert database.lookup_translation("en", "ko", "hello") == "번역 hello"
     database.close()

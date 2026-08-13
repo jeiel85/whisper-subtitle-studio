@@ -154,6 +154,7 @@ class SubtitleApplication:
             "score": score,
             "warnings": warnings,
             "review_segment_ids": select_for_review(project.segments, translated),
+            "reviewer_mode": "selective",
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(qa_path)
         return target

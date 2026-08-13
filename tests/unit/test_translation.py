@@ -42,3 +42,23 @@ def test_selective_reviewer_flags_short_low_confidence_segment() -> None:
     source = [SubtitleSegment(1, 0, 1000, "hello", "en", confidence=-2.0)]
     translated = [SubtitleSegment(1, 0, 1000, "hello", "en", "안녕하세요")]
     assert select_for_review(source, translated) == [1]
+
+
+def test_translation_service_selectively_reviews_flagged_segments(tmp_path) -> None:
+    class ReviewerProvider:
+        def __init__(self) -> None:
+            self.styles: list[str] = []
+
+        async def translate(self, request):  # type: ignore[no-untyped-def]
+            self.styles.append(request.style)
+            return {int(str(item["id"])): "검토 번역" for item in request.segments}
+
+    source = [SubtitleSegment(1, 0, 1000, "hello", "en", confidence=-2.0)]
+    provider = ReviewerProvider()
+    import asyncio
+
+    from whisper_subtitle.translation.service import TranslationService
+
+    result = asyncio.run(TranslationService(provider, Database(tmp_path / "review.sqlite3")).translate(source))
+    assert result[0].translated_text == "검토 번역"
+    assert any("reviewer:" in style for style in provider.styles)
