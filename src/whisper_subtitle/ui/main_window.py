@@ -312,6 +312,9 @@ def run_gui() -> int:
             export_diagnostic = QPushButton("진단 ZIP 내보내기")
             export_diagnostic.clicked.connect(self._export_diagnostics)
             layout.addWidget(export_diagnostic)
+            check_updates = QPushButton("업데이트 확인")
+            check_updates.clicked.connect(self._check_for_updates)
+            layout.addWidget(check_updates)
             return panel
 
         def _restore_settings(self) -> None:
@@ -566,6 +569,25 @@ def run_gui() -> int:
                                           "database_writable": verify_database(paths.database_file)}
             export_bundle(Path(target), runtime)
             self.statusBar().showMessage(f"진단 ZIP 저장됨: {target}")
+
+        def _check_for_updates(self) -> None:
+            from whisper_subtitle.application.updates import UpdateCheckError, check_for_update
+
+            try:
+                update = check_for_update("0.1.0")
+            except UpdateCheckError as exc:
+                QMessageBox.warning(self, "업데이트 확인 실패", str(exc))
+                return
+            if not update.available:
+                QMessageBox.information(self, "업데이트", "현재 설치된 버전이 최신입니다.")
+                return
+            message = f"새 버전 {update.latest}을 사용할 수 있습니다.\n\n{update.notes[:1000]}"
+            QMessageBox.information(self, "업데이트 사용 가능", message)
+            if update.release_url:
+                from PySide6.QtCore import QUrl
+                from PySide6.QtGui import QDesktopServices
+
+                QDesktopServices.openUrl(QUrl(update.release_url))
 
         def _add_paths(self, paths: list[Path]) -> None:
             existing = {
