@@ -157,10 +157,13 @@ def run_gui() -> int:
             open_project.clicked.connect(self._open_project)
             manage_models = QPushButton("모델 관리")
             manage_models.clicked.connect(self._open_model_manager)
+            glossary = QPushButton("용어집")
+            glossary.clicked.connect(self._open_glossary)
             top.addWidget(add_file)
             top.addWidget(add_folder)
             top.addWidget(open_project)
             top.addWidget(manage_models)
+            top.addWidget(glossary)
             layout.addLayout(top)
 
             self.drop_label = QLabel("여기에 미디어 파일을 끌어놓으세요")
@@ -306,6 +309,65 @@ def run_gui() -> int:
             buttons.rejected.connect(dialog.reject)
             layout.addWidget(buttons)
             dialog.exec()
+
+        def _open_glossary(self) -> None:
+            from PySide6.QtWidgets import QDialog, QLineEdit, QTableWidget, QTableWidgetItem
+
+            from whisper_subtitle.application.paths import AppPaths
+            from whisper_subtitle.persistence.database import Database
+
+            paths = AppPaths.discover()
+            paths.ensure()
+            database = Database(paths.database_file)
+            dialog = QDialog(self)
+            dialog.setWindowTitle("한국어 번역 용어집")
+            dialog.resize(650, 460)
+            layout = QVBoxLayout(dialog)
+            form = QHBoxLayout()
+            source = QLineEdit()
+            source.setPlaceholderText("원문 용어")
+            target = QLineEdit()
+            target.setPlaceholderText("한국어 용어")
+            add = QPushButton("추가")
+            form.addWidget(source)
+            form.addWidget(target)
+            form.addWidget(add)
+            layout.addLayout(form)
+            table = QTableWidget(0, 2)
+            table.setHorizontalHeaderLabels(["원문", "한국어"])
+            layout.addWidget(table)
+            remove = QPushButton("선택 삭제")
+            layout.addWidget(remove)
+
+            def refresh() -> None:
+                rows = database.glossary_rows("en", "ko")
+                table.setRowCount(len(rows))
+                for row_index, row in enumerate(rows):
+                    first = QTableWidgetItem(str(row["source_term"]))
+                    first.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
+                    table.setItem(row_index, 0, first)
+                    table.setItem(row_index, 1, QTableWidgetItem(str(row["target_term"])))
+
+            def add_entry() -> None:
+                if source.text().strip() and target.text().strip():
+                    database.add_glossary("en", "ko", source.text().strip(), target.text().strip())
+                    source.clear()
+                    target.clear()
+                    refresh()
+
+            def delete_entry() -> None:
+                selected = table.selectedItems()
+                if selected:
+                    item = table.item(selected[0].row(), 0)
+                    if item is not None:
+                        database.delete_glossary(int(item.data(Qt.ItemDataRole.UserRole)))
+                        refresh()
+
+            add.clicked.connect(add_entry)
+            remove.clicked.connect(delete_entry)
+            refresh()
+            dialog.exec()
+            database.close()
 
         def _export_diagnostics(self) -> None:
             from whisper_subtitle.application.paths import AppPaths

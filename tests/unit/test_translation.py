@@ -28,6 +28,16 @@ def test_translation_memory_round_trip(tmp_path) -> None:
     database.close()
 
 
+def test_glossary_crud(tmp_path) -> None:
+    database = Database(tmp_path / "glossary.sqlite3")
+    database.add_glossary("en", "ko", "grace", "은혜")
+    rows = database.glossary_rows("en", "ko")
+    assert rows[0]["target_term"] == "은혜"
+    database.delete_glossary(int(rows[0]["id"]))
+    assert database.glossary_rows("en", "ko") == []
+    database.close()
+
+
 def test_selective_reviewer_flags_short_low_confidence_segment() -> None:
     source = [SubtitleSegment(1, 0, 1000, "hello", "en", confidence=-2.0)]
     translated = [SubtitleSegment(1, 0, 1000, "hello", "en", "안녕하세요")]

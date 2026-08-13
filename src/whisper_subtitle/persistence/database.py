@@ -64,6 +64,23 @@ class Database:
             (source_language, target_language),
         ))
 
+    def add_glossary(self, source_language: str, target_language: str, source_term: str, target_term: str, case_sensitive: bool = False) -> None:
+        self.connection.execute(
+            "INSERT INTO glossary(source_language,target_language,source_term,target_term,case_sensitive) VALUES(?,?,?,?,?)",
+            (source_language, target_language, source_term, target_term, int(case_sensitive)),
+        )
+        self.connection.commit()
+
+    def glossary_rows(self, source_language: str, target_language: str) -> list[sqlite3.Row]:
+        return list(self.connection.execute(
+            "SELECT id,source_term,target_term,case_sensitive FROM glossary WHERE source_language=? AND target_language=? AND enabled=1 ORDER BY source_term",
+            (source_language, target_language),
+        ))
+
+    def delete_glossary(self, entry_id: int) -> None:
+        self.connection.execute("DELETE FROM glossary WHERE id=?", (entry_id,))
+        self.connection.commit()
+
     def save_job(self, job_id: str, source_path: str, state: JobState, checkpoint: str | None = None, error_code: str | None = None) -> None:
         self.connection.execute(
             """INSERT INTO jobs(id,source_path,state,checkpoint,error_code) VALUES(?,?,?,?,?)
