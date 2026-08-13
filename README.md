@@ -13,6 +13,10 @@ python -m whisper_subtitle probe .\sample.mp4
 python -m whisper_subtitle transcribe .\sample.mp4 --output-dir .\output
 ```
 
+For the validated local setup, run `./scripts/bootstrap.ps1`; use
+`./scripts/run.ps1` to launch the GUI and `./scripts/test.ps1 -E2E` for the
+full local verification suite.
+
 The core pipeline is usable without GUI or model packages for deterministic subtitle processing and
 remote translation adapters. `faster-whisper` is intentionally optional so the application can start
 and provide actionable diagnostics before the model runtime is installed.
