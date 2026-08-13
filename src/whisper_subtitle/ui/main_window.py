@@ -63,11 +63,17 @@ def run_gui() -> int:
         def __init__(self) -> None:
             super().__init__()
             self._workers: list[TranscriptionWorker] = []
+            from whisper_subtitle.application.paths import AppPaths
+            from whisper_subtitle.config.settings import Settings
+            self._paths = AppPaths.discover()
+            self._paths.ensure()
+            self._settings = Settings.load(self._paths.settings_file)
             self.setAcceptDrops(True)
             self.setWindowTitle("Whisper Subtitle Studio")
             self.setMinimumSize(1080, 700)
             self.resize(1240, 790)
             self._build_ui()
+            self._restore_settings()
             self._refresh_runtime_status()
 
         def _build_ui(self) -> None:
@@ -239,6 +245,26 @@ def run_gui() -> int:
             layout.addWidget(export_diagnostic)
             return panel
 
+        def _restore_settings(self) -> None:
+            model_names = ["small", "base", "medium", "large-v3"]
+            language_names = ["auto", "ko", "en", "ja", "zh"]
+            device_names = ["auto", "cpu", "cuda"]
+            transcription = self._settings.transcription
+            for control, values, key in ((self.model, model_names, "model"), (self.language, language_names, "language"), (self.device, device_names, "device")):
+                value = str(transcription.get(key, values[0]))
+                if value in values:
+                    control.setCurrentIndex(values.index(value))
+            formats = set(self._settings.subtitle.get("formats", ["srt"]))
+            self.srt.setChecked("srt" in formats)
+            self.vtt.setChecked("vtt" in formats)
+            self.txt.setChecked("txt" in formats)
+            self.json.setChecked("json" in formats)
+
+        def _save_settings(self) -> None:
+            self._settings.transcription.update({"model": ["small", "base", "medium", "large-v3"][self.model.currentIndex()], "language": ["auto", "ko", "en", "ja", "zh"][self.language.currentIndex()], "device": ["auto", "cpu", "cuda"][self.device.currentIndex()]})
+            self._settings.subtitle["formats"] = [name for enabled, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if enabled]
+            self._settings.save(self._paths.settings_file)
+
         @staticmethod
         def _combo(items: list[str], current: int) -> QComboBox:
             control = QComboBox()
@@ -408,6 +434,7 @@ def run_gui() -> int:
             self._refresh_runtime_status()
 
         def _start_jobs(self) -> None:
+            self._save_settings()
             formats = [name for selected, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if selected]
             if not formats:
                 QMessageBox.warning(self, "내보내기 형식 필요", "최소 하나의 내보내기 형식을 선택하세요.")
