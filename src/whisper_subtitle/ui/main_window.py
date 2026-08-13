@@ -3,10 +3,9 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+from whisper_subtitle.application.service import SubtitleApplication
 from whisper_subtitle.media.scanner import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, MediaScanner
-from whisper_subtitle.subtitle.io import write_subtitles
 from whisper_subtitle.transcription.engine import (
-    FasterWhisperEngine,
     TranscriptionError,
     TranscriptionOptions,
 )
@@ -52,12 +51,9 @@ def run_gui() -> int:
 
         def run(self) -> None:
             try:
-                result = FasterWhisperEngine().transcribe(self.source, self.options)
-                self.output_dir.mkdir(parents=True, exist_ok=True)
-                for fmt in self.formats:
-                    target = self.output_dir / f"{self.source.stem}.{result.language}.{fmt}"
-                    write_subtitles(target, result.segments, fmt)
-                self.completed.emit(str(self.source), result.language)
+                outputs = SubtitleApplication().transcribe(self.source, self.output_dir, self.options, tuple(self.formats))
+                language = outputs[0].stem.split(".")[-1] if outputs else "unknown"
+                self.completed.emit(str(self.source), language)
             except (OSError, TranscriptionError, ValueError) as exc:
                 self.failed.emit(str(self.source), str(exc))
 
@@ -204,6 +200,8 @@ def run_gui() -> int:
             self.language = self._combo(["언어 자동 감지", "한국어", "영어", "일본어", "중국어"], 0)
             self.device = self._combo(["자동", "CPU", "NVIDIA GPU"], 0)
             self.output = self._combo(["원본 파일 폴더", "사용자 지정 폴더"], 0)
+            self.output.currentIndexChanged.connect(self._choose_output_directory)
+            self._custom_output_directory: Path | None = None
             for row, (name, control) in enumerate((("Whisper 모델", self.model), ("음성 언어", self.language), ("처리 장치", self.device), ("출력 위치", self.output))):
                 label = QLabel(name)
                 label.setObjectName("hint")
@@ -264,6 +262,18 @@ def run_gui() -> int:
             name = QFileDialog.getExistingDirectory(self, "미디어 폴더 추가")
             if name:
                 self._add_paths(self.media_extensions.scan(Path(name), recursive=True))
+
+        def _choose_output_directory(self, index: int) -> None:
+            if index != 1:
+                return
+            selected = QFileDialog.getExistingDirectory(self, "자막 출력 폴더 선택")
+            if not selected:
+                self.output.blockSignals(True)
+                self.output.setCurrentIndex(0)
+                self.output.blockSignals(False)
+                return
+            self._custom_output_directory = Path(selected)
+            self.statusBar().showMessage(f"출력 폴더: {selected}")
 
         def _open_project(self) -> None:
             path, _ = QFileDialog.getOpenFileName(self, "자막 프로젝트 열기", "", "Subtitle Project (*.subtitle-project.json *.json)")
@@ -352,7 +362,8 @@ def run_gui() -> int:
                 source = Path(str(item.data(0, Qt.ItemDataRole.UserRole)))
                 item.setText(2, "처리 중")
                 options = TranscriptionOptions(model_names[self.model.currentIndex()], languages[self.language.currentIndex()], devices[self.device.currentIndex()])
-                worker = TranscriptionWorker(source, source.parent, options, formats)
+                output_directory = self._custom_output_directory if self.output.currentIndex() == 1 and self._custom_output_directory else source.parent
+                worker = TranscriptionWorker(source, output_directory, options, formats)
                 worker.completed.connect(lambda source_name, language, row=item: self._finished(row, source_name, language))
                 worker.failed.connect(lambda source_name, message, row=item: self._failed(row, source_name, message))
                 worker.finished.connect(lambda current=worker: self._workers.remove(current) if current in self._workers else None)
