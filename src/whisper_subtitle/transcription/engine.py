@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
+from time import sleep
 
 from whisper_subtitle.domain.models import SubtitleSegment, WordTiming
 from whisper_subtitle.subtitle.format import post_process
@@ -17,6 +20,10 @@ class TranscriptionOptions:
     vad_filter: bool = True
     word_timestamps: bool = True
     download_root: Path | None = None
+    cancel_event: Event | None = None
+    pause_event: Event | None = None
+    progress_callback: Callable[[float], None] | None = None
+    duration_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -26,6 +33,10 @@ class TranscriptionResult:
 
 
 class TranscriptionError(RuntimeError):
+    pass
+
+
+class TranscriptionCancelled(TranscriptionError):
     pass
 
 
@@ -66,6 +77,7 @@ class FasterWhisperEngine(TranscriptionEngine):
                 vad_filter=options.vad_filter, word_timestamps=options.word_timestamps)
             result: list[SubtitleSegment] = []
             for index, item in enumerate(segments, 1):
+                self._await_control(options)
                 words = tuple(WordTiming(round(word.start * 1000), round(word.end * 1000), word.word, word.probability)
                               for word in (item.words or []))
                 flags = set()
@@ -74,9 +86,24 @@ class FasterWhisperEngine(TranscriptionEngine):
                 result.append(SubtitleSegment(index, round(item.start * 1000), round(item.end * 1000), item.text,
                     info.language, confidence=getattr(item, "avg_logprob", None),
                     no_speech_probability=item.no_speech_prob, words=words, flags=frozenset(flags)))
+                if options.progress_callback and options.duration_ms:
+                    options.progress_callback(min(0.99, item.end / (options.duration_ms / 1000)))
+            if options.progress_callback:
+                options.progress_callback(1.0)
             return TranscriptionResult(info.language, post_process(result))
+        except TranscriptionCancelled:
+            raise
         except Exception as exc:
             raise TranscriptionError(f"transcription failed: {exc}") from exc
+
+    @staticmethod
+    def _await_control(options: TranscriptionOptions) -> None:
+        if options.cancel_event and options.cancel_event.is_set():
+            raise TranscriptionCancelled("transcription cancelled by user")
+        while options.pause_event and options.pause_event.is_set():
+            if options.cancel_event and options.cancel_event.is_set():
+                raise TranscriptionCancelled("transcription cancelled by user")
+            sleep(0.1)
 
 
 class OpenAIWhisperEngine(TranscriptionEngine):

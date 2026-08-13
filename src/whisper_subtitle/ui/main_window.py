@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 from pathlib import Path
+from threading import Event
 
 from whisper_subtitle.application.service import SubtitleApplication
 from whisper_subtitle.media.scanner import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, MediaScanner
 from whisper_subtitle.transcription.engine import (
+    TranscriptionCancelled,
     TranscriptionError,
     TranscriptionOptions,
 )
@@ -46,15 +48,42 @@ def run_gui() -> int:
     class TranscriptionWorker(QThread):
         completed = Signal(str, str)
         failed = Signal(str, str)
+        cancelled = Signal(str)
+        progress = Signal(str, int)
 
         def __init__(self, source: Path, output_dir: Path, options: TranscriptionOptions, formats: list[str]) -> None:
             super().__init__()
             self.source, self.output_dir, self.options, self.formats = source, output_dir, options, formats
             self.translation_config: tuple[str, str, str] | None = None
+            self.cancel_event, self.pause_event = Event(), Event()
+
+        def request_cancel(self) -> None:
+            self.cancel_event.set()
+
+        def toggle_pause(self) -> bool:
+            if self.pause_event.is_set():
+                self.pause_event.clear()
+                return False
+            self.pause_event.set()
+            return True
+
+        def _report_progress(self, progress: float) -> None:
+            self.progress.emit(str(self.source), round(progress * 100))
 
         def run(self) -> None:
             try:
-                outputs = SubtitleApplication().transcribe(self.source, self.output_dir, self.options, tuple(self.formats))
+                from dataclasses import replace
+
+                application = SubtitleApplication()
+                try:
+                    duration_ms = application.probe.probe(self.source).duration_ms
+                except RuntimeError:
+                    duration_ms = None
+                options = replace(
+                    self.options, cancel_event=self.cancel_event, pause_event=self.pause_event,
+                    progress_callback=self._report_progress, duration_ms=duration_ms,
+                )
+                outputs = application.transcribe(self.source, self.output_dir, options, tuple(self.formats))
                 if self.translation_config is not None:
                     from whisper_subtitle.translation.providers import OpenAICompatibleTranslator
 
@@ -65,6 +94,8 @@ def run_gui() -> int:
                     ))
                 language = outputs[0].stem.split(".")[-1] if outputs else "unknown"
                 self.completed.emit(str(self.source), language)
+            except TranscriptionCancelled:
+                self.cancelled.emit(str(self.source))
             except (OSError, RuntimeError, TranscriptionError, ValueError) as exc:
                 self.failed.emit(str(self.source), str(exc))
 
@@ -74,6 +105,7 @@ def run_gui() -> int:
         def __init__(self) -> None:
             super().__init__()
             self._workers: list[TranscriptionWorker] = []
+            self._workers_by_item: dict[int, TranscriptionWorker] = {}
             from whisper_subtitle.application.paths import AppPaths
             from whisper_subtitle.config.settings import Settings
             self._paths = AppPaths.discover()
@@ -197,10 +229,16 @@ def run_gui() -> int:
             actions = QHBoxLayout()
             remove = QPushButton("선택 제거")
             remove.clicked.connect(self._remove_selected)
+            self.pause = QPushButton("일시정지 / 재개")
+            self.pause.clicked.connect(self._toggle_selected_pause)
+            self.cancel = QPushButton("선택 취소")
+            self.cancel.clicked.connect(self._cancel_selected)
             self.start = QPushButton("자막 생성 시작")
             self.start.setObjectName("primary")
             self.start.clicked.connect(self._start_jobs)
             actions.addWidget(remove)
+            actions.addWidget(self.pause)
+            actions.addWidget(self.cancel)
             actions.addStretch()
             actions.addWidget(self.start)
             layout.addLayout(actions)
@@ -494,6 +532,20 @@ def run_gui() -> int:
             self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
             self._refresh_runtime_status()
 
+        def _toggle_selected_pause(self) -> None:
+            for item in self.queue.selectedItems():
+                worker = self._workers_by_item.get(id(item))
+                if worker is not None and worker.isRunning():
+                    paused = worker.toggle_pause()
+                    item.setText(2, "일시정지" if paused else "처리 중")
+
+        def _cancel_selected(self) -> None:
+            for item in self.queue.selectedItems():
+                worker = self._workers_by_item.get(id(item))
+                if worker is not None and worker.isRunning():
+                    worker.request_cancel()
+                    item.setText(2, "취소 요청")
+
         def _start_jobs(self) -> None:
             self._save_settings()
             formats = [name for selected, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if selected]
@@ -527,8 +579,11 @@ def run_gui() -> int:
                         continue
                 worker.completed.connect(lambda source_name, language, row=item: self._finished(row, source_name, language))
                 worker.failed.connect(lambda source_name, message, row=item: self._failed(row, source_name, message))
-                worker.finished.connect(lambda current=worker: self._workers.remove(current) if current in self._workers else None)
+                worker.cancelled.connect(lambda source_name, row=item: self._cancelled(row, source_name))
+                worker.progress.connect(lambda source_name, percent, row=item: self._progress(row, source_name, percent))
+                worker.finished.connect(lambda current=worker, row=item: self._release_worker(row, current))
                 self._workers.append(worker)
+                self._workers_by_item[id(item)] = worker
                 worker.start()
             self.start.setEnabled(False)
 
@@ -543,6 +598,20 @@ def run_gui() -> int:
             self.statusBar().showMessage(f"작업 실패: {Path(source).name} — {message}")
             QMessageBox.warning(self, "자막 생성 실패", f"{Path(source).name}\n\n{message}")
             self._enable_start_if_ready()
+
+        def _cancelled(self, item: QTreeWidgetItem, source: str) -> None:
+            item.setText(2, "취소됨")
+            self.statusBar().showMessage(f"작업 취소됨: {Path(source).name}")
+            self._enable_start_if_ready()
+
+        def _progress(self, item: QTreeWidgetItem, source: str, percent: int) -> None:
+            if item.text(2) == "처리 중":
+                item.setText(2, f"처리 중 ({percent}%)")
+
+        def _release_worker(self, item: QTreeWidgetItem, worker: TranscriptionWorker) -> None:
+            if worker in self._workers:
+                self._workers.remove(worker)
+            self._workers_by_item.pop(id(item), None)
 
         def _enable_start_if_ready(self) -> None:
             self.start.setEnabled(importlib.util.find_spec("faster_whisper") is not None and any(
