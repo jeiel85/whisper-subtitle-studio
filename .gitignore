@@ -8,9 +8,8 @@ dist/
 build/
 *.egg-info/
 .env
-data/
-models/
-runtime/
-logs/
-jobs/
-
+/data/
+/models/
+/runtime/
+/logs/
+/jobs/
