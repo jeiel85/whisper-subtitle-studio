@@ -127,6 +127,12 @@ def run_gui() -> int:
             from whisper_subtitle.config.settings import Settings
             self._paths = AppPaths.discover()
             self._paths.ensure()
+            from whisper_subtitle.jobs.queue import Job, JobQueue
+            from whisper_subtitle.persistence.database import Database
+
+            self._database = Database(self._paths.database_file)
+            self._jobs = JobQueue(self._database)
+            self._job_by_item: dict[int, Job] = {}
             self._settings = Settings.load(self._paths.settings_file)
             self.setAcceptDrops(True)
             self.setWindowTitle("Whisper Subtitle Studio")
@@ -134,6 +140,7 @@ def run_gui() -> int:
             self.resize(1240, 790)
             self._build_ui()
             self._restore_settings()
+            self._restore_jobs()
             self._refresh_runtime_status()
 
         def _build_ui(self) -> None:
@@ -633,8 +640,23 @@ def run_gui() -> int:
                     item.setData(0, Qt.ItemDataRole.UserRole + 1, stream_index)
                 item.setToolTip(0, str(path))
                 self.queue.addTopLevelItem(item)
+                self._job_by_item[id(item)] = self._jobs.add(str(path))
             self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
             self._refresh_runtime_status()
+
+        def _restore_jobs(self) -> None:
+            from whisper_subtitle.jobs.state import JobState
+
+            for job in self._jobs.recover():
+                source = Path(job.source)
+                if not source.is_file():
+                    continue
+                state = "복구됨 — 대기 중" if job.state == JobState.QUEUED else f"복구됨 — {job.state.value}"
+                item = QTreeWidgetItem([source.name, "확인 전", state])
+                item.setData(0, Qt.ItemDataRole.UserRole, str(source))
+                item.setToolTip(0, str(source))
+                self.queue.addTopLevelItem(item)
+                self._job_by_item[id(item)] = job
 
         def _select_audio_stream(self, path: Path) -> int | None:
             """Ask only when a media file has multiple usable audio streams."""
@@ -657,6 +679,7 @@ def run_gui() -> int:
         def _remove_selected(self) -> None:
             for item in self.queue.selectedItems():
                 self.queue.takeTopLevelItem(self.queue.indexOfTopLevelItem(item))
+                self._job_by_item.pop(id(item), None)
             self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
             self._refresh_runtime_status()
 
@@ -666,6 +689,8 @@ def run_gui() -> int:
                 if worker is not None and worker.isRunning():
                     paused = worker.toggle_pause()
                     item.setText(2, "일시정지" if paused else "처리 중")
+                    if (job := self._job_by_item.get(id(item))) is not None:
+                        self._jobs.request_pause(job) if paused else self._jobs.resume(job)
 
         def _cancel_selected(self) -> None:
             for item in self.queue.selectedItems():
@@ -673,6 +698,8 @@ def run_gui() -> int:
                 if worker is not None and worker.isRunning():
                     worker.request_cancel()
                     item.setText(2, "취소 요청")
+                    if (job := self._job_by_item.get(id(item))) is not None:
+                        self._jobs.request_cancel(job)
 
         def _start_jobs(self) -> None:
             self._save_settings()
@@ -687,10 +714,15 @@ def run_gui() -> int:
                 item = self.queue.topLevelItem(index)
                 if item is None:
                     continue
-                if item.text(2) != "대기 중":
+                if "대기 중" not in item.text(2):
                     continue
                 source = Path(str(item.data(0, Qt.ItemDataRole.UserRole)))
                 item.setText(2, "처리 중")
+                from whisper_subtitle.jobs.state import JobState
+
+                job = self._job_by_item.get(id(item))
+                if job is not None and job.state != JobState.RUNNING:
+                    self._jobs.set_state(job, JobState.RUNNING)
                 selected_stream = item.data(0, Qt.ItemDataRole.UserRole + 1)
                 options = TranscriptionOptions(
                     model_names[self.model.currentIndex()], languages[self.language.currentIndex()],
@@ -723,12 +755,22 @@ def run_gui() -> int:
 
         def _finished(self, item: QTreeWidgetItem, source: str, language: str) -> None:
             item.setText(2, f"완료 ({language})")
+            from whisper_subtitle.jobs.state import JobState
+
+            if (job := self._job_by_item.get(id(item))) is not None:
+                self._jobs.update_checkpoint(job, 1.0, stage="completed")
+                self._jobs.set_state(job, JobState.COMPLETED)
             self.statusBar().showMessage(f"자막 생성 완료: {Path(source).name}")
             self._enable_start_if_ready()
 
         def _failed(self, item: QTreeWidgetItem, source: str, message: str) -> None:
             item.setText(2, "실패")
             item.setToolTip(2, message)
+            from whisper_subtitle.jobs.state import JobState
+
+            if (job := self._job_by_item.get(id(item))) is not None:
+                job.error = message
+                self._jobs.set_state(job, JobState.FAILED)
             self.statusBar().showMessage(f"작업 실패: {Path(source).name} — {message}")
             QMessageBox.warning(self, "자막 생성 실패", f"{Path(source).name}\n\n{message}")
             self._enable_start_if_ready()
@@ -741,6 +783,8 @@ def run_gui() -> int:
         def _progress(self, item: QTreeWidgetItem, source: str, percent: int) -> None:
             if item.text(2) == "처리 중":
                 item.setText(2, f"처리 중 ({percent}%)")
+            if (job := self._job_by_item.get(id(item))) is not None:
+                self._jobs.update_checkpoint(job, percent / 100, stage="transcription")
 
         def _release_worker(self, item: QTreeWidgetItem, worker: TranscriptionWorker) -> None:
             if worker in self._workers:
@@ -753,6 +797,10 @@ def run_gui() -> int:
                 for index in range(self.queue.topLevelItemCount())
                 if (item := self.queue.topLevelItem(index)) is not None
             ))
+
+        def closeEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+            self._database.close()
+            super().closeEvent(event)
 
         def dragEnterEvent(self, event) -> None:  # type: ignore[no-untyped-def]
             if event.mimeData().hasUrls():
