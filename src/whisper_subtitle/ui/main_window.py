@@ -121,12 +121,27 @@ def run_gui() -> int:
             except (OSError, RuntimeError, TranscriptionError, ValueError) as exc:
                 self.failed.emit(str(self.source), str(exc))
 
+    class FolderScanWorker(QThread):
+        completed = Signal(object, str)
+        failed = Signal(str)
+
+        def __init__(self, folder: Path) -> None:
+            super().__init__()
+            self.folder = folder
+
+        def run(self) -> None:
+            try:
+                paths = MediaScanner().scan(self.folder, recursive=True)
+                self.completed.emit(paths, str(self.folder))
+            except OSError as exc:
+                self.failed.emit(str(exc))
+
     class SubtitleWindow(QMainWindow):
         media_extensions = MediaScanner()
 
         def __init__(self) -> None:
             super().__init__()
-            self._workers: list[TranscriptionWorker] = []
+            self._workers: list[QThread] = []
             self._workers_by_item: dict[int, TranscriptionWorker] = {}
             from whisper_subtitle.application.paths import AppPaths
             from whisper_subtitle.config.settings import Settings
@@ -258,6 +273,8 @@ def run_gui() -> int:
             actions = QHBoxLayout()
             remove = QPushButton("선택 제거")
             remove.clicked.connect(self._remove_selected)
+            select_audio = QPushButton("오디오 트랙 선택")
+            select_audio.clicked.connect(self._select_audio_for_selected)
             up = QPushButton("순서 위로")
             up.clicked.connect(lambda: self._move_selected(-1))
             down = QPushButton("순서 아래로")
@@ -274,6 +291,7 @@ def run_gui() -> int:
             self.start.setObjectName("primary")
             self.start.clicked.connect(self._start_jobs)
             actions.addWidget(remove)
+            actions.addWidget(select_audio)
             actions.addWidget(up)
             actions.addWidget(down)
             actions.addWidget(self.pause)
@@ -447,7 +465,32 @@ def run_gui() -> int:
         def _choose_folder(self) -> None:
             name = QFileDialog.getExistingDirectory(self, "미디어 폴더 추가")
             if name:
-                self._add_paths(self.media_extensions.scan(Path(name), recursive=True))
+                folder = Path(name)
+                worker = FolderScanWorker(folder)
+                self._workers.append(worker)  # Keep the scan worker alive until its signal arrives.
+                self.statusBar().showMessage(f"폴더를 검색 중입니다: {folder}")
+
+                def completed(paths: object, scanned_folder: str) -> None:
+                    if not isinstance(paths, list) or not all(isinstance(path, Path) for path in paths):
+                        QMessageBox.warning(self, "폴더 추가 실패", "폴더 검색 결과가 올바르지 않습니다.")
+                        return
+                    self._add_paths(paths)
+                    if paths:
+                        self.statusBar().showMessage(f"{len(paths)}개 미디어 파일을 대기열에 추가했습니다: {scanned_folder}")
+                    else:
+                        QMessageBox.information(self, "미디어 파일 없음", "선택한 폴더와 하위 폴더에서 지원되는 미디어 파일을 찾지 못했습니다.")
+
+                def failed(message: str) -> None:
+                    QMessageBox.warning(self, "폴더 검색 실패", message)
+
+                def released() -> None:
+                    if worker in self._workers:
+                        self._workers.remove(worker)
+
+                worker.completed.connect(completed)
+                worker.failed.connect(failed)
+                worker.finished.connect(released)
+                worker.start()
 
         def _choose_output_directory(self, index: int) -> None:
             if index != 1:
@@ -665,9 +708,6 @@ def run_gui() -> int:
                     continue
                 item = QTreeWidgetItem([path.name, "확인 전", "대기 중"])
                 item.setData(0, Qt.ItemDataRole.UserRole, str(path))
-                stream_index = self._select_audio_stream(path)
-                if stream_index is not None:
-                    item.setData(0, Qt.ItemDataRole.UserRole + 1, stream_index)
                 item.setToolTip(0, str(path))
                 self.queue.addTopLevelItem(item)
                 try:
@@ -676,6 +716,19 @@ def run_gui() -> int:
                     self.queue.takeTopLevelItem(self.queue.indexOfTopLevelItem(item))
             self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
             self._refresh_runtime_status()
+
+        def _select_audio_for_selected(self) -> None:
+            items = self.queue.selectedItems()
+            if len(items) != 1:
+                QMessageBox.information(self, "오디오 트랙 선택", "오디오 트랙을 선택할 파일 하나를 고르세요.")
+                return
+            item = items[0]
+            path = Path(str(item.data(0, Qt.ItemDataRole.UserRole)))
+            self.statusBar().showMessage(f"오디오 트랙을 분석 중입니다: {path.name}")
+            stream_index = self._select_audio_stream(path)
+            if stream_index is not None:
+                item.setData(0, Qt.ItemDataRole.UserRole + 1, stream_index)
+                self.statusBar().showMessage(f"{path.name}: 오디오 트랙 #{stream_index} 선택됨")
 
         def _restore_jobs(self) -> None:
             from whisper_subtitle.jobs.state import JobState
@@ -797,7 +850,7 @@ def run_gui() -> int:
             self._start_next_job(formats)
 
         def _start_next_job(self, formats: list[str]) -> None:
-            if self._workers:
+            if self._workers_by_item:
                 return
             model_names = ["small", "base", "medium", "large-v3"]
             languages = ["auto", "ko", "en", "ja", "zh"]
