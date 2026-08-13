@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from whisper_subtitle.media.probe import MediaProbe
@@ -27,6 +28,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    if not argv:
+        from whisper_subtitle.ui.main_window import run_gui
+        return run_gui()
     args = build_parser().parse_args(argv)
     if args.command == "gui":
         from whisper_subtitle.ui.main_window import run_gui
