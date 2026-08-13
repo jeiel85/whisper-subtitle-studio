@@ -8,6 +8,7 @@ from pathlib import Path
 
 from whisper_subtitle.application.paths import AppPaths
 from whisper_subtitle.application.service import SubtitleApplication
+from whisper_subtitle.media.scanner import MediaScanner
 from whisper_subtitle.transcription.engine import TranscriptionOptions
 from whisper_subtitle.translation.providers import OpenAICompatibleTranslator
 
@@ -50,9 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         info = application.probe.probe(args.path)
         print(info.to_json())
         return 0
-    paths = sorted(args.path.rglob("*") if args.path.is_dir() and args.recursive else
-                   args.path.glob("*") if args.path.is_dir() else [args.path])
-    paths = [path for path in paths if path.is_file()]
+    paths = MediaScanner().scan(args.path, recursive=args.recursive)
     if not paths:
         raise SystemExit("No media files found")
     output_dir = args.output_dir or (args.path if args.path.is_dir() else args.path.parent)
