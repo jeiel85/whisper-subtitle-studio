@@ -9,6 +9,7 @@ from pathlib import Path
 from whisper_subtitle.application.paths import AppPaths
 from whisper_subtitle.application.service import SubtitleApplication
 from whisper_subtitle.media.scanner import MediaScanner
+from whisper_subtitle.persistence.project import project_path
 from whisper_subtitle.transcription.engine import TranscriptionOptions
 from whisper_subtitle.translation.providers import OpenAICompatibleTranslator
 
@@ -99,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
             if not args.translation_base_url or not args.translation_model or not api_key:
                 raise SystemExit("--translate requires --translation-base-url, --translation-model, and WHISPER_SUBTITLE_TRANSLATION_API_KEY")
             provider = OpenAICompatibleTranslator(args.translation_base_url, api_key, args.translation_model)
-            project = output_dir / f"{path.stem}.subtitle-project.json"
+            project = project_path(path, output_dir)
             target = asyncio.run(application.translate_project(project, provider, args.translate))
             print(target)
     return 0

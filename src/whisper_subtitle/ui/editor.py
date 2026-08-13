@@ -357,8 +357,8 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
         destination, _ = QFileDialog.getSaveFileName(
             dialog,
             "프로젝트 다른 이름으로 저장",
-            str(project_path.with_name(project_path.stem + ".copy.subtitle-project.json")),
-            "Subtitle Project (*.subtitle-project.json *.json)",
+            str(project_path.with_name(project_path.stem + ".copy.wssproject")),
+            "Subtitle Project (*.wssproject *.subtitle-project.json *.json)",
         )
         if not destination:
             return

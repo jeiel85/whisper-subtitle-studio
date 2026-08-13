@@ -13,7 +13,7 @@ from whisper_subtitle.media.probe import MediaProbe
 from whisper_subtitle.media.scanner import MediaScanner
 from whisper_subtitle.models.manager import WhisperModelManager
 from whisper_subtitle.persistence.database import Database
-from whisper_subtitle.persistence.project import SubtitleProject
+from whisper_subtitle.persistence.project import SubtitleProject, project_path
 from whisper_subtitle.runtime.manager import RuntimeManager, load_runtime_specs
 from whisper_subtitle.subtitle.format import post_process
 from whisper_subtitle.subtitle.io import write_subtitles
@@ -92,7 +92,7 @@ class SubtitleApplication:
             write_subtitles(target, post_process(result.segments), fmt)
             outputs.append(target)
         project = SubtitleProject(source, result.language, result.segments)
-        project.save(output_dir / f"{source.stem}.subtitle-project.json")
+        project.save(project_path(source, output_dir))
         return outputs
 
     def retranscribe_segment(

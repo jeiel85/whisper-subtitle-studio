@@ -97,7 +97,9 @@ def run_gui() -> int:
                     )
 
                     provider_kind, base_url, api_key, model = self.translation_config
-                    project_path = self.output_dir / f"{self.source.stem}.subtitle-project.json"
+                    from whisper_subtitle.persistence.project import project_path
+
+                    current_project = project_path(self.source, self.output_dir)
                     if provider_kind == "local":
                         server = LocalLlamaServer(
                             application.prepare_llama_runtime(), application.translation_models.ensure(model),
@@ -105,12 +107,12 @@ def run_gui() -> int:
                         )
                         try:
                             server.start()
-                            asyncio.run(application.translate_project(project_path, LocalLlamaTranslator(server.port, model)))
+                            asyncio.run(application.translate_project(current_project, LocalLlamaTranslator(server.port, model)))
                         finally:
                             server.stop()
                     else:
                         asyncio.run(application.translate_project(
-                            project_path, OpenAICompatibleTranslator(base_url, api_key, model)
+                            current_project, OpenAICompatibleTranslator(base_url, api_key, model)
                         ))
                 language = outputs[0].stem.split(".")[-1] if outputs else "unknown"
                 self.completed.emit(str(self.source), language)
@@ -460,7 +462,7 @@ def run_gui() -> int:
             self.statusBar().showMessage(f"출력 폴더: {selected}")
 
         def _open_project(self) -> None:
-            path, _ = QFileDialog.getOpenFileName(self, "자막 프로젝트 열기", "", "Subtitle Project (*.subtitle-project.json *.json)")
+            path, _ = QFileDialog.getOpenFileName(self, "자막 프로젝트 열기", "", "Subtitle Project (*.wssproject *.subtitle-project.json *.json)")
             if not path:
                 return
             try:

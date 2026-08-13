@@ -19,9 +19,9 @@ class Provider(OpenAICompatibleTranslator):
 
 def test_translation_writes_qa_reviewer_output(tmp_path: Path) -> None:
     paths = AppPaths(tmp_path / "app")
-    project_path = tmp_path / "clip.subtitle-project.json"
+    project_path = tmp_path / "clip.wssproject"
     SubtitleProject(Path("clip.mp4"), "en", [SubtitleSegment(1, 0, 1000, "hello", "en")]).save(project_path)
     asyncio.run(SubtitleApplication(paths).translate_project(project_path, Provider()))
-    report = json.loads((tmp_path / "clip.subtitle-project.ko.qa.json").read_text(encoding="utf-8"))
+    report = json.loads((tmp_path / "clip.ko.qa.json").read_text(encoding="utf-8"))
     assert report["score"] >= 0
     assert "review_segment_ids" in report

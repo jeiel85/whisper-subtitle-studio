@@ -8,6 +8,11 @@ from whisper_subtitle.domain.models import SubtitleSegment, WordTiming
 from whisper_subtitle.subtitle.io import segment_to_dict
 
 
+def project_path(source_media: Path, output_dir: Path) -> Path:
+    """Return the versioned Release 1.0 project-file location for a media source."""
+    return output_dir / f"{source_media.stem}.wssproject"
+
+
 @dataclass(frozen=True)
 class SubtitleProject:
     source_media: Path
