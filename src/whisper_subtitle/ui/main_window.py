@@ -21,7 +21,10 @@ def run_gui() -> int:
             QApplication,
             QCheckBox,
             QComboBox,
+            QDialog,
+            QDialogButtonBox,
             QFileDialog,
+            QFormLayout,
             QFrame,
             QGridLayout,
             QHBoxLayout,
@@ -156,9 +159,12 @@ def run_gui() -> int:
             add_folder.clicked.connect(self._choose_folder)
             open_project = QPushButton("프로젝트 열기")
             open_project.clicked.connect(self._open_project)
+            manage_models = QPushButton("모델 관리")
+            manage_models.clicked.connect(self._open_model_manager)
             top.addWidget(add_file)
             top.addWidget(add_folder)
             top.addWidget(open_project)
+            top.addWidget(manage_models)
             layout.addLayout(top)
 
             self.drop_label = QLabel("여기에 미디어 파일을 끌어놓으세요")
@@ -265,6 +271,28 @@ def run_gui() -> int:
                 open_project_editor(self, Path(path))
             except (OSError, ValueError, KeyError) as exc:
                 QMessageBox.warning(self, "프로젝트 열기 실패", str(exc))
+
+        def _open_model_manager(self) -> None:
+            from whisper_subtitle.application.paths import AppPaths
+
+            paths = AppPaths.discover()
+            paths.ensure()
+            dialog = QDialog(self)
+            dialog.setWindowTitle("모델 및 런타임 관리")
+            layout = QVBoxLayout(dialog)
+            layout.addWidget(QLabel("모델은 첫 자막 생성 시 자동으로 내려받아 로컬에만 저장됩니다."))
+            form = QFormLayout()
+            whisper_root = paths.root / "models" / "whisper"
+            installed = [path.name.removeprefix("models--Systran--faster-whisper-") for path in whisper_root.glob("models--Systran--faster-whisper-*")] if whisper_root.is_dir() else []
+            form.addRow("Whisper 모델", QLabel(", ".join(installed) if installed else "설치된 모델 없음"))
+            form.addRow("모델 캐시", QLabel(str(whisper_root)))
+            form.addRow("Runtime 폴더", QLabel(str(paths.root / "runtime")))
+            form.addRow("데이터 폴더", QLabel(str(paths.root)))
+            layout.addLayout(form)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            dialog.exec()
 
         def _add_paths(self, paths: list[Path]) -> None:
             existing = {
