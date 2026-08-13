@@ -4,6 +4,7 @@ import pytest
 
 from whisper_subtitle.jobs.queue import JobQueue
 from whisper_subtitle.jobs.state import JobState
+from whisper_subtitle.media.fingerprint import fingerprint
 from whisper_subtitle.persistence.database import Database
 from whisper_subtitle.subtitle.naming import resolve_collision, subtitle_path
 
@@ -32,3 +33,11 @@ def test_job_recovery_turns_interrupted_job_into_queue(tmp_path: Path) -> None:
     database.save_job("job-1", "movie.mp4", JobState.RUNNING)
     recovered = JobQueue(database).recover()
     assert recovered[0].state == JobState.QUEUED
+
+
+def test_fingerprint_changes_with_content(tmp_path: Path) -> None:
+    media = tmp_path / "clip.wav"
+    media.write_bytes(b"a")
+    first = fingerprint(media)
+    media.write_bytes(b"b")
+    assert fingerprint(media) != first

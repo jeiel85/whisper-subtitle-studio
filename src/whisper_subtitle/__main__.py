@@ -28,6 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
     transcribe.add_argument("--device", default="auto")
     transcribe.add_argument("--format", choices=("srt", "vtt", "txt", "json"), default="srt")
     transcribe.add_argument("--recursive", action="store_true")
+    transcribe.add_argument("--collision", choices=("skip", "overwrite", "rename"), default="rename")
     transcribe.add_argument("--translate", choices=("ko",), help="translate source subtitles to Korean (provider configuration required)")
     transcribe.add_argument("--translation-base-url", help="opt-in OpenAI-compatible endpoint")
     transcribe.add_argument("--translation-model", help="provider model name")
@@ -61,9 +62,11 @@ def main(argv: list[str] | None = None) -> int:
     engine = FasterWhisperEngine()
     for path in paths:
         result = engine.transcribe(path, TranscriptionOptions(args.model, args.language, args.device, download_root=app_paths.root / "models" / "whisper"))
-        destination = output_dir / f"{path.stem}.{result.language}.{args.format}"
-        write_subtitles(destination, result.segments, args.format)
-        print(destination)
+        from whisper_subtitle.subtitle.naming import resolve_collision, subtitle_path
+        destination = resolve_collision(subtitle_path(path, result.language, args.format, output_dir), args.collision)
+        if destination:
+            write_subtitles(destination, result.segments, args.format)
+            print(destination)
         if args.translate:
             api_key = os.environ.get("WHISPER_SUBTITLE_TRANSLATION_API_KEY")
             if not args.translation_base_url or not args.translation_model or not api_key:
