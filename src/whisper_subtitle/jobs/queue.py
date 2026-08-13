@@ -97,7 +97,7 @@ class JobQueue:
         recovered: list[Job] = []
         for row in self._database.recoverable_jobs():
             interrupted = row["state"] == JobState.RUNNING.value
-            state = JobState.QUEUED if interrupted else JobState(row["state"])
+            state = JobState.INTERRUPTED if interrupted else JobState(row["state"])
             try:
                 checkpoint = json.loads(row["checkpoint"] or "{}")
             except json.JSONDecodeError:
@@ -107,6 +107,7 @@ class JobQueue:
             if interrupted:
                 self._database.record_job_event(job.id, "interrupted_recovered")
                 self._persist(job)
+                self.set_state(job, JobState.QUEUED)
             recovered.append(job)
         with self._lock:
             self._jobs.extend(recovered)

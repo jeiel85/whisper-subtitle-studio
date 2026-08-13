@@ -33,6 +33,10 @@ def test_job_recovery_turns_interrupted_job_into_queue(tmp_path: Path) -> None:
     database.save_job("job-1", "movie.mp4", JobState.RUNNING)
     recovered = JobQueue(database).recover()
     assert recovered[0].state == JobState.QUEUED
+    events = database.connection.execute(
+        "SELECT new_state FROM job_events WHERE job_id='job-1' ORDER BY id"
+    ).fetchall()
+    assert [event["new_state"] for event in events if event["new_state"]] == ["running", "interrupted", "queued"]
 
 
 def test_job_checkpoint_survives_recovery(tmp_path: Path) -> None:

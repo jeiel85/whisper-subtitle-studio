@@ -147,7 +147,7 @@ class Database:
         self.connection.commit()
 
     def recoverable_jobs(self) -> Iterator[sqlite3.Row]:
-        return iter(self.connection.execute("SELECT * FROM jobs WHERE state IN ('queued','running','paused','failed') ORDER BY updated_at"))
+        return iter(self.connection.execute("SELECT * FROM jobs WHERE state IN ('queued','running','paused','interrupted','failed') ORDER BY updated_at"))
 
 
 def _normalize_source(text: str) -> str:
