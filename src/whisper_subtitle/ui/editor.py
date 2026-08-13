@@ -62,8 +62,8 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
     preview_controls.addWidget(seek, 1)
     layout.addLayout(preview_controls)
 
-    table = QTableWidget(0, 5)
-    table.setHorizontalHeaderLabels(["#", "시작 (ms)", "끝 (ms)", "원문", "번역"])
+    table = QTableWidget(0, 6)
+    table.setHorizontalHeaderLabels(["#", "시작 (ms)", "끝 (ms)", "원문", "번역", "검토"])
     table.setColumnWidth(3, 390)
     table.setColumnWidth(4, 390)
     layout.addWidget(table, 1)
@@ -85,9 +85,10 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
     def refresh(select_id: int | None = None) -> None:
         table.setRowCount(len(history.segments))
         for row, segment in enumerate(history.segments):
-            for column, value in enumerate((segment.id, segment.start_ms, segment.end_ms, segment.source_text, segment.translated_text or "")):
+            review = ", ".join(sorted(segment.flags)) or "—"
+            for column, value in enumerate((segment.id, segment.start_ms, segment.end_ms, segment.source_text, segment.translated_text or "", review)):
                 item = QTableWidgetItem(str(value))
-                if column == 0:
+                if column in {0, 5}:
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 table.setItem(row, column, item)
             if segment.id == select_id:
