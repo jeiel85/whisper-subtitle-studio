@@ -5,6 +5,7 @@ def test_diagnostics_collects_hardware_safe_fields() -> None:
     result = collect()
     assert "physical_memory_bytes" in result
     assert isinstance(result["gpus"], list)
+    assert "cuda_device_count" in result["ctranslate2"]
 
 
 def test_diagnostics_reports_managed_runtime_without_private_content(tmp_path) -> None:  # type: ignore[no-untyped-def]

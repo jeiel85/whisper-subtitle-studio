@@ -20,6 +20,7 @@ def collect() -> dict[str, object]:
         "cpu_count": os.cpu_count(),
         "physical_memory_bytes": _physical_memory(),
         "gpus": _gpus(),
+        "ctranslate2": _ctranslate2_diagnostics(),
         "disk_free_bytes": usage.free,
         "ffprobe": shutil.which("ffprobe"),
         "ffmpeg": shutil.which("ffmpeg"),
@@ -83,6 +84,21 @@ def _gpus() -> list[dict[str, str]]:
                 for line in completed.stdout.splitlines() if line.strip()]
     except (OSError, subprocess.TimeoutExpired):
         return []
+
+
+def _ctranslate2_diagnostics() -> dict[str, object]:
+    try:
+        import ctranslate2
+
+        cuda_devices = int(ctranslate2.get_cuda_device_count())
+        return {
+            "available": True,
+            "cuda_device_count": cuda_devices,
+            "cpu_compute_types": sorted(ctranslate2.get_supported_compute_types("cpu")),
+            "cuda_compute_types": sorted(ctranslate2.get_supported_compute_types("cuda")) if cuda_devices else [],
+        }
+    except (ImportError, RuntimeError, ValueError):
+        return {"available": False, "cuda_device_count": 0, "cpu_compute_types": [], "cuda_compute_types": []}
 
 
 def verify_database(path: Path) -> bool:
