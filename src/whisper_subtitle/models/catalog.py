@@ -15,7 +15,6 @@ def load_catalog(path: Path) -> list[dict[str, Any]]:
     for entry in entries:
         if not entry.get("id") or not entry.get("license"):
             raise CatalogError(f"catalog entry missing id/license: {entry}")
-        if "revision" not in entry:
+        if not entry.get("revision"):
             raise CatalogError(f"catalog entry missing pinned revision: {entry['id']}")
     return entries
-

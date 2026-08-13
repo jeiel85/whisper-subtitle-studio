@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from whisper_subtitle.application.paths import AppPaths
 from whisper_subtitle.media.probe import MediaProbe
 from whisper_subtitle.media.scanner import MediaScanner
+from whisper_subtitle.models.manager import WhisperModelManager
 from whisper_subtitle.persistence.database import Database
 from whisper_subtitle.persistence.project import SubtitleProject
 from whisper_subtitle.subtitle.format import post_process
@@ -21,11 +23,19 @@ class SubtitleApplication:
         self.paths.ensure()
         self.scanner = MediaScanner()
         self.probe = MediaProbe()
+        resources_root = Path(getattr(sys, "_MEIPASS", Path(__file__).parents[3])) / "resources"
+        self.models = WhisperModelManager(
+            self.paths.root / "models" / "whisper",
+            resources_root / "catalog" / "whisper_models.json",
+        )
         self.transcriber = FasterWhisperEngine()
 
     def transcribe(self, source: Path, output_dir: Path, options: TranscriptionOptions,
                    formats: tuple[str, ...] = ("srt",), collision_policy: str = "rename") -> list[Path]:
-        options = TranscriptionOptions(**{**options.__dict__, "download_root": self.paths.root / "models" / "whisper"})
+        options = TranscriptionOptions(**{
+            **options.__dict__, "download_root": self.paths.root / "models" / "whisper",
+            "model_path": self.models.ensure(options.model),
+        })
         result = self.transcriber.transcribe(source, options)
         outputs = []
         for fmt in formats:

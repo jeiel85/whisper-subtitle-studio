@@ -18,6 +18,13 @@ def test_ffmpeg_catalog_is_pinned() -> None:
     assert len(spec.sha256) == 64
 
 
+def test_whisper_catalog_has_immutable_revisions() -> None:
+    from whisper_subtitle.models.catalog import load_catalog
+
+    catalog = Path(__file__).parents[2] / "resources" / "catalog" / "whisper_models.json"
+    assert all(len(str(entry["revision"])) == 40 for entry in load_catalog(catalog))
+
+
 def test_runtime_manager_creates_root_before_install(tmp_path: Path) -> None:
     manager = RuntimeManager(tmp_path / "missing-root")
     spec = RuntimeSpec("ffmpeg", "1", "", "", ("ffmpeg.exe",))

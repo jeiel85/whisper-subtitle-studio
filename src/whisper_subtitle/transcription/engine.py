@@ -20,6 +20,7 @@ class TranscriptionOptions:
     vad_filter: bool = True
     word_timestamps: bool = True
     download_root: Path | None = None
+    model_path: Path | None = None
     cancel_event: Event | None = None
     pause_event: Event | None = None
     progress_callback: Callable[[float], None] | None = None
@@ -63,7 +64,7 @@ class FasterWhisperEngine(TranscriptionEngine):
                     compute = "float16" if device == "cuda" else "int8"
                 try:
                     model = WhisperModel(
-                        options.model,
+                        str(options.model_path or options.model),
                         device=device,
                         compute_type=compute,
                         download_root=str(options.download_root) if options.download_root else None,

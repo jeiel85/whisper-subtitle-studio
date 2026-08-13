@@ -7,12 +7,10 @@ import sys
 from pathlib import Path
 
 from whisper_subtitle.application.paths import AppPaths
+from whisper_subtitle.application.service import SubtitleApplication
 from whisper_subtitle.media.probe import MediaProbe
-from whisper_subtitle.persistence.database import Database
-from whisper_subtitle.subtitle.io import write_subtitles
-from whisper_subtitle.transcription.engine import FasterWhisperEngine, TranscriptionOptions
+from whisper_subtitle.transcription.engine import TranscriptionOptions
 from whisper_subtitle.translation.providers import OpenAICompatibleTranslator
-from whisper_subtitle.translation.service import TranslationService
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -59,27 +57,22 @@ def main(argv: list[str] | None = None) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     app_paths = AppPaths.discover()
     app_paths.ensure()
-    engine = FasterWhisperEngine()
+    application = SubtitleApplication(app_paths)
     for path in paths:
-        result = engine.transcribe(path, TranscriptionOptions(args.model, args.language, args.device, download_root=app_paths.root / "models" / "whisper"))
-        from whisper_subtitle.subtitle.naming import resolve_collision, subtitle_path
-        destination = resolve_collision(subtitle_path(path, result.language, args.format, output_dir), args.collision)
-        if destination:
-            write_subtitles(destination, result.segments, args.format)
+        outputs = application.transcribe(
+            path, output_dir, TranscriptionOptions(args.model, args.language, args.device),
+            (args.format,), args.collision,
+        )
+        for destination in outputs:
             print(destination)
         if args.translate:
             api_key = os.environ.get("WHISPER_SUBTITLE_TRANSLATION_API_KEY")
             if not args.translation_base_url or not args.translation_model or not api_key:
                 raise SystemExit("--translate requires --translation-base-url, --translation-model, and WHISPER_SUBTITLE_TRANSLATION_API_KEY")
-            database = Database(app_paths.database_file)
-            try:
-                provider = OpenAICompatibleTranslator(args.translation_base_url, api_key, args.translation_model)
-                translated = asyncio.run(TranslationService(provider, database).translate(result.segments, args.translate))
-                target = output_dir / f"{path.stem}.kr.{args.format}"
-                write_subtitles(target, translated, args.format)
-                print(target)
-            finally:
-                database.close()
+            provider = OpenAICompatibleTranslator(args.translation_base_url, api_key, args.translation_model)
+            project = output_dir / f"{path.stem}.subtitle-project.json"
+            target = asyncio.run(application.translate_project(project, provider, args.translate))
+            print(target)
     return 0
 
 
