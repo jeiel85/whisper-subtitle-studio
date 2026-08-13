@@ -1,5 +1,6 @@
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,3 +24,29 @@ def test_faster_whisper_control_honors_cancellation() -> None:
     cancelled.set()
     with pytest.raises(TranscriptionCancelled):
         FasterWhisperEngine._await_control(TranscriptionOptions(cancel_event=cancelled))
+
+
+def test_transcription_result_records_actual_device() -> None:
+    from whisper_subtitle.transcription.engine import TranscriptionResult
+
+    assert TranscriptionResult("en", [], "cuda").device == "cuda"
+
+
+def test_faster_whisper_falls_back_to_cpu_when_cuda_initialization_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts: list[str] = []
+
+    class FakeModel:
+        def __init__(self, _model: str, device: str, **_kwargs: object) -> None:
+            attempts.append(device)
+            if device == "cuda":
+                raise RuntimeError("CUDA unavailable")
+
+        def transcribe(self, *_args: object, **_kwargs: object):  # type: ignore[no-untyped-def]
+            return iter(()), SimpleNamespace(language="en")
+
+    monkeypatch.setitem(__import__("sys").modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeModel))
+    result = FasterWhisperEngine().transcribe(Path("silence.wav"), TranscriptionOptions(device="cuda"))
+    assert attempts == ["cuda", "cpu"]
+    assert result.device == "cpu"

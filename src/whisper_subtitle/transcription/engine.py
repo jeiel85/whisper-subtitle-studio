@@ -32,6 +32,7 @@ class TranscriptionOptions:
 class TranscriptionResult:
     language: str
     segments: list[SubtitleSegment]
+    device: str = "unknown"
 
 
 class TranscriptionError(RuntimeError):
@@ -59,6 +60,7 @@ class FasterWhisperEngine(TranscriptionEngine):
         try:
             model = None
             model_error: Exception | None = None
+            active_device = "unknown"
             for device in candidates:
                 compute = options.compute_type
                 if compute == "auto":
@@ -70,6 +72,7 @@ class FasterWhisperEngine(TranscriptionEngine):
                         compute_type=compute,
                         download_root=str(options.download_root) if options.download_root else None,
                     )
+                    active_device = device
                     break
                 except Exception as exc:  # noqa: BLE001 - third-party runtime exposes varied initialization errors
                     model_error = exc
@@ -92,7 +95,7 @@ class FasterWhisperEngine(TranscriptionEngine):
                     options.progress_callback(min(0.99, item.end / (options.duration_ms / 1000)))
             if options.progress_callback:
                 options.progress_callback(1.0)
-            return TranscriptionResult(info.language, post_process(result))
+            return TranscriptionResult(info.language, post_process(result), active_device)
         except TranscriptionCancelled:
             raise
         except Exception as exc:
@@ -121,6 +124,6 @@ class OpenAIWhisperEngine(TranscriptionEngine):
             result = model.transcribe(str(path), language=None if options.language == "auto" else options.language, word_timestamps=options.word_timestamps)
             language = str(result.get("language", options.language))
             segments = [SubtitleSegment(index, round(float(item["start"]) * 1000), round(float(item["end"]) * 1000), str(item["text"]), language) for index, item in enumerate(result["segments"], 1)]
-            return TranscriptionResult(language, post_process(segments))
+            return TranscriptionResult(language, post_process(segments), "unknown")
         except Exception as exc:
             raise TranscriptionError(f"openai-whisper transcription failed: {exc}") from exc
