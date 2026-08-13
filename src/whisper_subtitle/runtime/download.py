@@ -22,7 +22,8 @@ def sha256(path: Path) -> str:
 
 def download_verified(url: str, destination: Path, expected_sha256: str, min_size: int = 1, attempts: int = 3) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary_dir = Path(tempfile.mkdtemp(prefix="whisper-subtitle-download-"))
+    # Keep the staging file on the destination volume so the final replace is atomic on Windows.
+    temporary_dir = Path(tempfile.mkdtemp(prefix=".whisper-subtitle-download-", dir=destination.parent))
     temporary = temporary_dir / (destination.name + ".download")
     try:
         for attempt in range(attempts):

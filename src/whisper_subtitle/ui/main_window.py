@@ -76,6 +76,7 @@ def run_gui() -> int:
 
                 application = SubtitleApplication()
                 try:
+                    application.prepare_media_runtime()
                     duration_ms = application.probe.probe(self.source).duration_ms
                 except RuntimeError:
                     duration_ms = None

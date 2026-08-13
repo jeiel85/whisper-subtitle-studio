@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from whisper_subtitle.runtime import download
 from whisper_subtitle.runtime.manager import (
     RuntimeInstallError,
     RuntimeManager,
@@ -31,3 +32,21 @@ def test_runtime_manager_creates_root_before_install(tmp_path: Path) -> None:
     with pytest.raises(RuntimeInstallError):
         manager.install_zip(spec)
     assert manager.root.is_dir()
+
+
+def test_verified_download_stages_on_destination_volume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    destination = tmp_path / "destination" / "archive.zip"
+    received: dict[str, Path] = {}
+
+    def fake_mkdtemp(*, prefix: str, dir: str) -> str:
+        received["dir"] = Path(dir)
+        staging = Path(dir) / ".stage"
+        staging.mkdir(parents=True)
+        return str(staging)
+
+    monkeypatch.setattr(download.tempfile, "mkdtemp", fake_mkdtemp)
+    monkeypatch.setattr(download, "urlopen", lambda *args, **kwargs: (__import__("io").BytesIO(b"payload")))
+    monkeypatch.setattr(download, "sha256", lambda path: "f" * 64)
+    download.download_verified("https://example.test/archive.zip", destination, "f" * 64)
+    assert received["dir"] == destination.parent
+    assert destination.read_bytes() == b"payload"

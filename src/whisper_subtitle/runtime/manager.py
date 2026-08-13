@@ -55,6 +55,12 @@ class RuntimeManager:
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
 
+    def find_required_file(self, install_dir: Path, filename: str) -> Path:
+        path = next(install_dir.rglob(filename), None)
+        if path is None:
+            raise RuntimeInstallError(f"runtime installation is missing {filename}")
+        return path
+
     @staticmethod
     def _valid(root: Path, required_files: tuple[str, ...]) -> bool:
         return root.is_dir() and all(next(root.rglob(file), None) is not None for file in required_files)

@@ -9,6 +9,7 @@ from whisper_subtitle.media.scanner import MediaScanner
 from whisper_subtitle.models.manager import WhisperModelManager
 from whisper_subtitle.persistence.database import Database
 from whisper_subtitle.persistence.project import SubtitleProject
+from whisper_subtitle.runtime.manager import RuntimeManager, load_runtime_specs
 from whisper_subtitle.subtitle.format import post_process
 from whisper_subtitle.subtitle.io import write_subtitles
 from whisper_subtitle.subtitle.naming import resolve_collision, subtitle_path
@@ -22,16 +23,27 @@ class SubtitleApplication:
         self.paths = paths or AppPaths.discover()
         self.paths.ensure()
         self.scanner = MediaScanner()
-        self.probe = MediaProbe()
         resources_root = Path(getattr(sys, "_MEIPASS", Path(__file__).parents[3])) / "resources"
+        self._resources_root = resources_root
+        self.runtime = RuntimeManager(self.paths.root / "runtime")
+        self._runtime_specs = load_runtime_specs(resources_root / "catalog" / "runtimes.json")
+        self.probe = MediaProbe()
         self.models = WhisperModelManager(
             self.paths.root / "models" / "whisper",
             resources_root / "catalog" / "whisper_models.json",
         )
         self.transcriber = FasterWhisperEngine()
 
+    def prepare_media_runtime(self) -> Path:
+        """Install the verified, private FFmpeg runtime and return its bin directory."""
+        installed = self.runtime.install_zip(self._runtime_specs["ffmpeg"])
+        ffprobe = self.runtime.find_required_file(installed, "ffprobe.exe")
+        self.probe = MediaProbe(str(ffprobe))
+        return ffprobe.parent
+
     def transcribe(self, source: Path, output_dir: Path, options: TranscriptionOptions,
                    formats: tuple[str, ...] = ("srt",), collision_policy: str = "rename") -> list[Path]:
+        self.prepare_media_runtime()
         options = TranscriptionOptions(**{
             **options.__dict__, "download_root": self.paths.root / "models" / "whisper",
             "model_path": self.models.ensure(options.model),

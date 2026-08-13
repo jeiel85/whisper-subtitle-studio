@@ -8,7 +8,6 @@ from pathlib import Path
 
 from whisper_subtitle.application.paths import AppPaths
 from whisper_subtitle.application.service import SubtitleApplication
-from whisper_subtitle.media.probe import MediaProbe
 from whisper_subtitle.transcription.engine import TranscriptionOptions
 from whisper_subtitle.translation.providers import OpenAICompatibleTranslator
 
@@ -45,7 +44,9 @@ def main(argv: list[str] | None = None) -> int:
         from whisper_subtitle.ui.main_window import run_gui
         return run_gui()
     if args.command == "probe":
-        info = MediaProbe().probe(args.path)
+        application = SubtitleApplication()
+        application.prepare_media_runtime()
+        info = application.probe.probe(args.path)
         print(info.to_json())
         return 0
     paths = sorted(args.path.rglob("*") if args.path.is_dir() and args.recursive else
