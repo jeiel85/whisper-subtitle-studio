@@ -438,25 +438,60 @@ def run_gui() -> int:
                 QMessageBox.warning(self, "프로젝트 열기 실패", str(exc))
 
         def _open_model_manager(self) -> None:
-            from whisper_subtitle.application.paths import AppPaths
-
-            paths = AppPaths.discover()
-            paths.ensure()
+            application = SubtitleApplication(self._paths)
             dialog = QDialog(self)
             dialog.setWindowTitle("모델 및 런타임 관리")
+            dialog.resize(610, 360)
             layout = QVBoxLayout(dialog)
-            layout.addWidget(QLabel("모델은 첫 자막 생성 시 자동으로 내려받아 로컬에만 저장됩니다."))
+            layout.addWidget(QLabel("모든 모델과 런타임은 이 PC에만 저장됩니다. 준비 작업은 다운로드 크기에 따라 시간이 걸릴 수 있습니다."))
             form = QFormLayout()
-            whisper_root = paths.root / "models" / "whisper"
-            installed = [path.name.removeprefix("models--Systran--faster-whisper-") for path in whisper_root.glob("models--Systran--faster-whisper-*")] if whisper_root.is_dir() else []
-            form.addRow("Whisper 모델", QLabel(", ".join(installed) if installed else "설치된 모델 없음"))
-            form.addRow("모델 캐시", QLabel(str(whisper_root)))
-            form.addRow("Runtime 폴더", QLabel(str(paths.root / "runtime")))
-            form.addRow("데이터 폴더", QLabel(str(paths.root)))
+            whisper_status = QLabel()
+            runtime_status = QLabel()
+            translation_status = QLabel()
+            form.addRow("Whisper 모델", whisper_status)
+            form.addRow("FFmpeg / ffprobe", runtime_status)
+            form.addRow("로컬 번역 모델", translation_status)
+            form.addRow("데이터 폴더", QLabel(str(self._paths.root)))
             layout.addLayout(form)
+            actions = QHBoxLayout()
+            model_choice = self._combo(["tiny", "base", "small", "medium", "large-v3"], 2)
+            install_whisper = QPushButton("Whisper 모델 준비")
+            install_ffmpeg = QPushButton("FFmpeg 준비")
+            install_local = QPushButton("로컬 번역 준비")
+            actions.addWidget(model_choice)
+            actions.addWidget(install_whisper)
+            actions.addWidget(install_ffmpeg)
+            actions.addWidget(install_local)
+            layout.addLayout(actions)
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
             buttons.rejected.connect(dialog.reject)
             layout.addWidget(buttons)
+
+            def refresh() -> None:
+                whisper_root = application.paths.root / "models" / "whisper"
+                installed = [path.name.removeprefix("models--Systran--faster-whisper-") for path in whisper_root.glob("models--Systran--faster-whisper-*")] if whisper_root.is_dir() else []
+                whisper_status.setText(", ".join(installed) if installed else "설치된 모델 없음")
+                runtime_root = application.paths.root / "runtime" / "ffmpeg"
+                runtime_status.setText("준비됨" if any(runtime_root.rglob("ffprobe.exe")) else "설치 필요")
+                translation_root = application.paths.root / "models" / "translation"
+                translation_status.setText("준비됨" if any(translation_root.rglob("*.gguf")) else "설치 필요")
+
+            def perform(label: str, action) -> None:  # type: ignore[no-untyped-def]
+                try:
+                    dialog.setEnabled(False)
+                    self.statusBar().showMessage(f"{label} 중…")
+                    action()
+                    refresh()
+                    self.statusBar().showMessage(f"{label} 완료")
+                except RuntimeError as exc:
+                    QMessageBox.warning(dialog, f"{label} 실패", str(exc))
+                finally:
+                    dialog.setEnabled(True)
+
+            install_whisper.clicked.connect(lambda: perform("Whisper 모델 준비", lambda: application.models.ensure(model_choice.currentText())))
+            install_ffmpeg.clicked.connect(lambda: perform("FFmpeg 준비", application.prepare_media_runtime))
+            install_local.clicked.connect(lambda: perform("로컬 번역 준비", lambda: (application.prepare_llama_runtime(), application.translation_models.ensure("qwen3-0.6b-q8"))))
+            refresh()
             dialog.exec()
 
         def _open_glossary(self) -> None:

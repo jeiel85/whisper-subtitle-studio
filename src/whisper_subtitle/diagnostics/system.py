@@ -5,6 +5,7 @@ import os
 import platform
 import shutil
 import sqlite3
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -12,10 +13,58 @@ from pathlib import Path
 
 def collect() -> dict[str, object]:
     usage = shutil.disk_usage(Path.cwd())
-    return {"python": sys.version, "platform": platform.platform(), "machine": platform.machine(),
-            "cpu_count": os.cpu_count(), "disk_free_bytes": usage.free,
-            "ffprobe": shutil.which("ffprobe"), "ffmpeg": shutil.which("ffmpeg"),
-            "llama_server": shutil.which("llama-server")}
+    return {
+        "python": sys.version,
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "cpu_count": os.cpu_count(),
+        "physical_memory_bytes": _physical_memory(),
+        "gpus": _gpus(),
+        "disk_free_bytes": usage.free,
+        "ffprobe": shutil.which("ffprobe"),
+        "ffmpeg": shutil.which("ffmpeg"),
+        "llama_server": shutil.which("llama-server"),
+    }
+
+
+def _physical_memory() -> int | None:
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("memory_load", ctypes.c_ulong),
+                         ("total_physical", ctypes.c_ulonglong), ("available_physical", ctypes.c_ulonglong),
+                         ("total_page_file", ctypes.c_ulonglong), ("available_page_file", ctypes.c_ulonglong),
+                         ("total_virtual", ctypes.c_ulonglong), ("available_virtual", ctypes.c_ulonglong),
+                         ("available_extended_virtual", ctypes.c_ulonglong)]
+
+        status = MemoryStatus()
+        status.length = ctypes.sizeof(status)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return int(status.total_physical)
+    except (AttributeError, OSError):
+        pass
+    return None
+
+
+def _gpus() -> list[dict[str, str]]:
+    """Use nvidia-smi only when present; failure is diagnostic data, not an app failure."""
+    executable = shutil.which("nvidia-smi")
+    if not executable:
+        return []
+    try:
+        completed = subprocess.run(
+            [executable, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"],
+            check=False, capture_output=True, text=True, timeout=10,
+        )
+        if completed.returncode:
+            return []
+        return [dict(zip(("name", "memory_mib", "driver"), (field.strip() for field in line.split(",")), strict=True))
+                for line in completed.stdout.splitlines() if line.strip()]
+    except (OSError, subprocess.TimeoutExpired):
+        return []
 
 
 def verify_database(path: Path) -> bool:
