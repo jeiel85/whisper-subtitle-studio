@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 from whisper_subtitle.application.paths import AppPaths
+from whisper_subtitle.domain.models import SubtitleSegment
 from whisper_subtitle.media.audio import AudioExtractionError, choose_audio_stream, extract_pcm
 from whisper_subtitle.media.probe import MediaProbe
 from whisper_subtitle.media.scanner import MediaScanner
@@ -93,6 +94,42 @@ class SubtitleApplication:
         project = SubtitleProject(source, result.language, result.segments)
         project.save(output_dir / f"{source.stem}.subtitle-project.json")
         return outputs
+
+    def retranscribe_segment(
+        self, source: Path, segment: SubtitleSegment, options: TranscriptionOptions
+    ) -> SubtitleSegment:
+        """Run Whisper only for one selected subtitle interval and retain its timeline slot."""
+        ffmpeg_bin = self.prepare_media_runtime()
+        media = self.probe.probe(source)
+        stream = choose_audio_stream(
+            media.audio_streams, None if options.language == "auto" else options.language
+        )
+        temporary_dir = Path(tempfile.mkdtemp(prefix="segment-", dir=self.paths.root / "cache"))
+        try:
+            audio = extract_pcm(
+                str(ffmpeg_bin / "ffmpeg.exe"), source, stream, temporary_dir / "segment.wav",
+                segment.start_ms, segment.end_ms,
+            )
+            result = self.transcriber.transcribe(
+                audio,
+                TranscriptionOptions(**{
+                    **options.__dict__,
+                    "download_root": self.paths.root / "models" / "whisper",
+                    "model_path": self.models.ensure(options.model),
+                    "duration_ms": segment.duration_ms,
+                }),
+            )
+            text = " ".join(item.source_text.strip() for item in result.segments).strip()
+            if not text:
+                raise RuntimeError("Whisper returned no text for the selected interval")
+            confidences = [item.confidence for item in result.segments if item.confidence is not None]
+            return SubtitleSegment(
+                segment.id, segment.start_ms, segment.end_ms, text, result.language,
+                None, sum(confidences) / len(confidences) if confidences else None,
+                flags=segment.flags,
+            )
+        finally:
+            shutil.rmtree(temporary_dir, ignore_errors=True)
 
     async def translate_project(
         self, project_path: Path, provider: TranslationProvider, target_language: str = "ko"

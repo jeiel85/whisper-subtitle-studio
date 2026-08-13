@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from whisper_subtitle.domain.models import SubtitleSegment
@@ -16,7 +17,7 @@ from whisper_subtitle.subtitle.naming import subtitle_path
 
 def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-untyped-def]
     """Open a non-destructive project editor with preview, segment commands and history."""
-    from PySide6.QtCore import Qt, QUrl
+    from PySide6.QtCore import Qt, QThread, QUrl, Signal
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
     from PySide6.QtMultimediaWidgets import QVideoWidget
     from PySide6.QtWidgets import (
@@ -33,6 +34,85 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
 
     project = SubtitleProject.load(project_path)
     history = EditHistory(project.segments)
+    workers: list[QThread] = []
+
+    class SegmentRetranscriptionWorker(QThread):
+        completed = Signal(object)
+        failed = Signal(str)
+
+        def __init__(self, source: Path, segment: SubtitleSegment) -> None:
+            super().__init__(dialog)
+            self.source = source
+            self.segment = segment
+
+        def run(self) -> None:
+            try:
+                from whisper_subtitle.application.service import SubtitleApplication
+                from whisper_subtitle.config.settings import Settings
+                from whisper_subtitle.transcription.engine import TranscriptionOptions
+
+                settings = Settings.load(SubtitleApplication().paths.settings_file)
+                transcription = settings.transcription
+                options = TranscriptionOptions(
+                    str(transcription.get("model", "small")),
+                    str(transcription.get("language", "auto")),
+                    str(transcription.get("device", "auto")),
+                    vad_filter=bool(transcription.get("vad", True)),
+                    word_timestamps=bool(transcription.get("word_timestamps", True)),
+                )
+                self.completed.emit(SubtitleApplication().retranscribe_segment(self.source, self.segment, options))
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.failed.emit(str(exc))
+
+    class SegmentTranslationWorker(QThread):
+        completed = Signal(object)
+        failed = Signal(str)
+
+        def __init__(self, segments: list[SubtitleSegment]) -> None:
+            super().__init__(dialog)
+            self.segments = segments
+
+        def run(self) -> None:
+            server = None
+            database = None
+            try:
+                from whisper_subtitle.application.service import SubtitleApplication
+                from whisper_subtitle.config.settings import Settings
+                from whisper_subtitle.persistence.database import Database
+                from whisper_subtitle.runtime.process import LocalLlamaServer
+                from whisper_subtitle.translation.providers import (
+                    LocalLlamaTranslator,
+                    OpenAICompatibleTranslator,
+                    TranslationProvider,
+                )
+                from whisper_subtitle.translation.service import TranslationService
+
+                application = SubtitleApplication()
+                settings = Settings.load(application.paths.settings_file)
+                provider_name = str(settings.translation.get("provider", "local"))
+                provider: TranslationProvider
+                if provider_name == "local":
+                    model = "qwen3-0.6b-q8"
+                    server = LocalLlamaServer(
+                        application.prepare_llama_runtime(), application.translation_models.ensure(model),
+                        LocalLlamaServer.available_port(),
+                    )
+                    server.start()
+                    provider = LocalLlamaTranslator(server.port, model)
+                else:
+                    provider = OpenAICompatibleTranslator(
+                        str(settings.translation["base_url"]), settings.translation_api_key(),
+                        str(settings.translation["model"]),
+                    )
+                database = Database(application.paths.database_file)
+                self.completed.emit(asyncio.run(TranslationService(provider, database).translate(self.segments)))
+            except (KeyError, OSError, RuntimeError, ValueError) as exc:
+                self.failed.emit(str(exc))
+            finally:
+                if database is not None:
+                    database.close()
+                if server is not None:
+                    server.stop()
     dialog = QDialog(parent)
     dialog.setWindowTitle(f"자막 편집기 — {project.source_media.name}")
     dialog.resize(1180, 760)
@@ -71,11 +151,14 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
     buttons = QHBoxLayout()
     split = QPushButton("선택 분할")
     merge = QPushButton("선택 병합")
+    retranscribe = QPushButton("선택 재인식")
+    retranslate = QPushButton("선택 재번역")
+    approve_memory = QPushButton("번역 메모리 승인")
     undo = QPushButton("실행 취소")
     redo = QPushButton("다시 실행")
     save = QPushButton("프로젝트와 SRT 저장")
     close = QPushButton("닫기")
-    for button in (split, merge, undo, redo):
+    for button in (split, merge, retranscribe, retranslate, approve_memory, undo, redo):
         buttons.addWidget(button)
     buttons.addStretch()
     buttons.addWidget(save)
@@ -147,6 +230,100 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
         except ValueError as exc:
             QMessageBox.warning(dialog, "병합할 수 없음", str(exc))
 
+    def retranscribe_segment() -> None:
+        row = selected_row()
+        if row is None:
+            QMessageBox.information(dialog, "선택 재인식", "재인식할 자막을 선택하세요.")
+            return
+        try:
+            apply_pending_edits()
+        except ValueError as exc:
+            QMessageBox.warning(dialog, "재인식할 수 없음", str(exc))
+            return
+        worker = SegmentRetranscriptionWorker(project.source_media, history.segments[row])
+        workers.append(worker)
+        retranscribe.setEnabled(False)
+        dialog.setCursor(Qt.CursorShape.WaitCursor)
+
+        def completed(replacement: object) -> None:
+            if not isinstance(replacement, SubtitleSegment):
+                QMessageBox.warning(dialog, "재인식 실패", "유효하지 않은 재인식 결과입니다.")
+                return
+            before = next(segment for segment in history.segments if segment.id == replacement.id)
+            history.execute(ReplaceSegment(before, replacement))
+            refresh(replacement.id)
+
+        def failed(message: str) -> None:
+            QMessageBox.warning(dialog, "재인식 실패", message)
+
+        def released() -> None:
+            retranscribe.setEnabled(True)
+            dialog.unsetCursor()
+            if worker in workers:
+                workers.remove(worker)
+
+        worker.completed.connect(completed)
+        worker.failed.connect(failed)
+        worker.finished.connect(released)
+        worker.start()
+
+    def selected_segments() -> list[SubtitleSegment]:
+        return [history.segments[row.row()] for row in table.selectionModel().selectedRows()]
+
+    def retranslate_segments() -> None:
+        segments = selected_segments()
+        if not segments:
+            QMessageBox.information(dialog, "선택 재번역", "재번역할 자막을 하나 이상 선택하세요.")
+            return
+        worker = SegmentTranslationWorker(segments)
+        workers.append(worker)
+        retranslate.setEnabled(False)
+        dialog.setCursor(Qt.CursorShape.WaitCursor)
+
+        def completed(translated: object) -> None:
+            if not isinstance(translated, list) or not all(isinstance(item, SubtitleSegment) for item in translated):
+                QMessageBox.warning(dialog, "재번역 실패", "유효하지 않은 번역 결과입니다.")
+                return
+            for replacement in translated:
+                before = next(segment for segment in history.segments if segment.id == replacement.id)
+                history.execute(ReplaceSegment(before, replacement))
+            refresh(translated[0].id)
+
+        def failed(message: str) -> None:
+            QMessageBox.warning(dialog, "재번역 실패", message)
+
+        def released() -> None:
+            retranslate.setEnabled(True)
+            dialog.unsetCursor()
+            if worker in workers:
+                workers.remove(worker)
+
+        worker.completed.connect(completed)
+        worker.failed.connect(failed)
+        worker.finished.connect(released)
+        worker.start()
+
+    def approve_selected_memory() -> None:
+        segments = selected_segments()
+        approved = [segment for segment in segments if segment.translated_text]
+        if not approved:
+            QMessageBox.information(dialog, "번역 메모리", "번역문이 있는 자막을 선택하세요.")
+            return
+        from whisper_subtitle.application.paths import AppPaths
+        from whisper_subtitle.persistence.database import Database
+
+        paths = AppPaths.discover()
+        paths.ensure()
+        database = Database(paths.database_file)
+        try:
+            for segment in approved:
+                database.remember_translation(
+                    segment.language, "ko", segment.source_text, segment.translated_text or "", approved=True,
+                )
+        finally:
+            database.close()
+        QMessageBox.information(dialog, "번역 메모리", f"{len(approved)}개 번역을 승인된 메모리에 저장했습니다.")
+
     def seek_selected() -> None:
         row = selected_row()
         if row is not None:
@@ -179,6 +356,9 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
     play.clicked.connect(lambda: player.pause() if player.playbackState() == QMediaPlayer.PlaybackState.PlayingState else player.play())
     split.clicked.connect(split_segment)
     merge.clicked.connect(merge_segments)
+    retranscribe.clicked.connect(retranscribe_segment)
+    retranslate.clicked.connect(retranslate_segments)
+    approve_memory.clicked.connect(approve_selected_memory)
     undo.clicked.connect(undo_edit)
     redo.clicked.connect(redo_edit)
     table.itemDoubleClicked.connect(lambda _: seek_selected())
