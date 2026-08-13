@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from pathlib import Path
 from threading import Event, Lock
 from uuid import uuid4
 
@@ -28,8 +29,11 @@ class JobQueue:
         self._database = database
 
     def add(self, source: str) -> Job:
+        normalized = str(Path(source).resolve())
         job = Job(source)
         with self._lock:
+            if any(str(Path(item.source).resolve()) == normalized for item in self._jobs):
+                raise ValueError(f"duplicate job: {source}")
             self._jobs.append(job)
             self._persist(job)
         return job
@@ -56,6 +60,10 @@ class JobQueue:
         if job.state in {JobState.QUEUED, JobState.PAUSED, JobState.RUNNING}:
             self.set_state(job, JobState.CANCELLED)
 
+    def cancel_all(self) -> None:
+        for job in self.snapshot():
+            self.request_cancel(job)
+
     def request_pause(self, job: Job) -> None:
         job.pause.set()
         if job.state == JobState.RUNNING:
@@ -66,18 +74,39 @@ class JobQueue:
         if job.state == JobState.PAUSED:
             self.set_state(job, JobState.RUNNING)
 
+    def move(self, job: Job, offset: int) -> None:
+        with self._lock:
+            index = self._jobs.index(job)
+            target = max(0, min(len(self._jobs) - 1, index + offset))
+            if target != index:
+                self._jobs.insert(target, self._jobs.pop(index))
+                if self._database:
+                    self._database.record_job_event(job.id, "reordered", str(target))
+
+    def remove(self, job: Job) -> None:
+        if job.state not in {JobState.COMPLETED, JobState.CANCELLED, JobState.FAILED}:
+            raise ValueError("only terminal jobs can be removed")
+        with self._lock:
+            self._jobs.remove(job)
+            if self._database:
+                self._database.delete_job(job.id)
+
     def recover(self) -> list[Job]:
         if not self._database:
             return []
         recovered: list[Job] = []
         for row in self._database.recoverable_jobs():
-            state = JobState.QUEUED if row["state"] == JobState.RUNNING.value else JobState(row["state"])
+            interrupted = row["state"] == JobState.RUNNING.value
+            state = JobState.QUEUED if interrupted else JobState(row["state"])
             try:
                 checkpoint = json.loads(row["checkpoint"] or "{}")
             except json.JSONDecodeError:
                 checkpoint = {}
             progress = float(checkpoint.get("progress", 0.0))
             job = Job(str(row["source_path"]), str(row["id"]), state, progress, row["error_code"], checkpoint)
+            if interrupted:
+                self._database.record_job_event(job.id, "interrupted_recovered")
+                self._persist(job)
             recovered.append(job)
         with self._lock:
             self._jobs.extend(recovered)

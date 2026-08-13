@@ -256,18 +256,27 @@ def run_gui() -> int:
             actions = QHBoxLayout()
             remove = QPushButton("선택 제거")
             remove.clicked.connect(self._remove_selected)
+            up = QPushButton("순서 위로")
+            up.clicked.connect(lambda: self._move_selected(-1))
+            down = QPushButton("순서 아래로")
+            down.clicked.connect(lambda: self._move_selected(1))
             self.pause = QPushButton("일시정지 / 재개")
             self.pause.clicked.connect(self._toggle_selected_pause)
             self.cancel = QPushButton("선택 취소")
             self.cancel.clicked.connect(self._cancel_selected)
+            stop_all = QPushButton("전체 중지")
+            stop_all.clicked.connect(self._stop_all)
             self.retry = QPushButton("실패 작업 재시도")
             self.retry.clicked.connect(self._retry_selected)
             self.start = QPushButton("자막 생성 시작")
             self.start.setObjectName("primary")
             self.start.clicked.connect(self._start_jobs)
             actions.addWidget(remove)
+            actions.addWidget(up)
+            actions.addWidget(down)
             actions.addWidget(self.pause)
             actions.addWidget(self.cancel)
+            actions.addWidget(stop_all)
             actions.addWidget(self.retry)
             actions.addStretch()
             actions.addWidget(self.start)
@@ -659,7 +668,10 @@ def run_gui() -> int:
                     item.setData(0, Qt.ItemDataRole.UserRole + 1, stream_index)
                 item.setToolTip(0, str(path))
                 self.queue.addTopLevelItem(item)
-                self._job_by_item[id(item)] = self._jobs.add(str(path))
+                try:
+                    self._job_by_item[id(item)] = self._jobs.add(str(path))
+                except ValueError:
+                    self.queue.takeTopLevelItem(self.queue.indexOfTopLevelItem(item))
             self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
             self._refresh_runtime_status()
 
@@ -697,10 +709,33 @@ def run_gui() -> int:
 
         def _remove_selected(self) -> None:
             for item in self.queue.selectedItems():
+                job = self._job_by_item.get(id(item))
+                if job is not None:
+                    try:
+                        self._jobs.remove(job)
+                    except ValueError:
+                        self.statusBar().showMessage("진행 중인 작업은 취소한 뒤 제거할 수 있습니다.")
+                        continue
                 self.queue.takeTopLevelItem(self.queue.indexOfTopLevelItem(item))
                 self._job_by_item.pop(id(item), None)
             self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
             self._refresh_runtime_status()
+
+        def _move_selected(self, offset: int) -> None:
+            items = self.queue.selectedItems()
+            if len(items) != 1:
+                self.statusBar().showMessage("순서를 바꿀 작업 하나를 선택하세요.")
+                return
+            item = items[0]
+            current = self.queue.indexOfTopLevelItem(item)
+            target = max(0, min(self.queue.topLevelItemCount() - 1, current + offset))
+            if target == current:
+                return
+            self.queue.takeTopLevelItem(current)
+            self.queue.insertTopLevelItem(target, item)
+            self.queue.setCurrentItem(item)
+            if (job := self._job_by_item.get(id(item))) is not None:
+                self._jobs.move(job, offset)
 
         def _toggle_selected_pause(self) -> None:
             for item in self.queue.selectedItems():
@@ -719,6 +754,20 @@ def run_gui() -> int:
                     item.setText(2, "취소 요청")
                     if (job := self._job_by_item.get(id(item))) is not None:
                         self._jobs.request_cancel(job)
+
+        def _stop_all(self) -> None:
+            self._jobs.cancel_all()
+            for item in (self.queue.topLevelItem(index) for index in range(self.queue.topLevelItemCount())):
+                if item is None:
+                    continue
+                worker = self._workers_by_item.get(id(item))
+                if worker is not None and worker.isRunning():
+                    worker.request_cancel()
+                    item.setText(2, "취소 요청")
+                elif (job := self._job_by_item.get(id(item))) is not None and job.state.value == "cancelled":
+                    item.setText(2, "취소됨")
+            self.start.setEnabled(False)
+            self.statusBar().showMessage("대기열 전체 중지 요청됨")
 
         def _retry_selected(self) -> None:
             from whisper_subtitle.jobs.state import JobState
@@ -742,6 +791,11 @@ def run_gui() -> int:
             formats = [name for selected, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if selected]
             if not formats:
                 QMessageBox.warning(self, "내보내기 형식 필요", "최소 하나의 내보내기 형식을 선택하세요.")
+                return
+            self._start_next_job(formats)
+
+        def _start_next_job(self, formats: list[str]) -> None:
+            if self._workers:
                 return
             model_names = ["small", "base", "medium", "large-v3"]
             languages = ["auto", "ko", "en", "ja", "zh"]
@@ -788,7 +842,9 @@ def run_gui() -> int:
                 self._workers.append(worker)
                 self._workers_by_item[id(item)] = worker
                 worker.start()
-            self.start.setEnabled(False)
+                self.start.setEnabled(False)
+                return
+            self._enable_start_if_ready()
 
         def _finished(self, item: QTreeWidgetItem, source: str, language: str) -> None:
             item.setText(2, f"완료 ({language})")
@@ -827,6 +883,9 @@ def run_gui() -> int:
             if worker in self._workers:
                 self._workers.remove(worker)
             self._workers_by_item.pop(id(item), None)
+            formats = [name for selected, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if selected]
+            if formats:
+                self._start_next_job(formats)
 
         def _enable_start_if_ready(self) -> None:
             self.start.setEnabled(importlib.util.find_spec("faster_whisper") is not None and any(

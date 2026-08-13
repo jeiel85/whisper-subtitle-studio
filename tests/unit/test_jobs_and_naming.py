@@ -54,6 +54,31 @@ def test_failed_job_can_retry(tmp_path: Path) -> None:
     assert job.state == JobState.QUEUED
 
 
+def test_queue_rejects_duplicate_sources_and_records_state_events(tmp_path: Path) -> None:
+    database = Database(tmp_path / "jobs.sqlite3")
+    queue = JobQueue(database)
+    job = queue.add(str(tmp_path / "movie.mp4"))
+    with pytest.raises(ValueError, match="duplicate job"):
+        queue.add(str(tmp_path / "." / "movie.mp4"))
+    queue.set_state(job, JobState.RUNNING)
+    events = database.connection.execute(
+        "SELECT old_state, new_state FROM job_events WHERE job_id=? ORDER BY id", (job.id,)
+    ).fetchall()
+    assert [(event["old_state"], event["new_state"]) for event in events] == [
+        (None, "queued"),
+        ("queued", "running"),
+    ]
+
+
+def test_terminal_job_removal_removes_persisted_record(tmp_path: Path) -> None:
+    database = Database(tmp_path / "jobs.sqlite3")
+    queue = JobQueue(database)
+    job = queue.add("movie.mp4")
+    queue.request_cancel(job)
+    queue.remove(job)
+    assert list(database.recoverable_jobs()) == []
+
+
 def test_fingerprint_changes_with_content(tmp_path: Path) -> None:
     media = tmp_path / "clip.wav"
     media.write_bytes(b"a")

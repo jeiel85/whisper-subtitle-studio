@@ -30,9 +30,17 @@ class TranslationQA:
         for original, result in zip(source, translated):
             if not (result.translated_text or "").strip():
                 errors.append(f"segment {original.id} is empty")
-            for token in re.findall(r"https?://\S+|\b\d+(?:[.,]\d+)?\b", original.source_text):
+            protected_tokens = re.findall(
+                r"https?://\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|`[^`]+`|\b\d+(?:[.,]\d+)?\b",
+                original.source_text,
+            )
+            for token in protected_tokens:
                 if token not in (result.translated_text or ""):
                     errors.append(f"segment {original.id} lost protected token {token}")
+            source_compact = re.sub(r"\s+", " ", original.source_text).strip().casefold()
+            translated_compact = re.sub(r"\s+", " ", result.translated_text or "").strip().casefold()
+            if len(source_compact) >= 12 and source_compact == translated_compact:
+                errors.append(f"segment {original.id} appears untranslated")
             for entry in glossary:
                 if _contains(original.source_text, entry.source_term, entry.case_sensitive) and entry.target_term not in (result.translated_text or ""):
                     errors.append(f"segment {original.id} violates glossary: {entry.source_term}")

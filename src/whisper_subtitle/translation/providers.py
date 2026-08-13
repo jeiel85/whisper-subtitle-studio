@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -26,20 +27,45 @@ class TranslationProvider(Protocol):
 class OpenAICompatibleTranslator:
     """Opt-in text-only provider. The endpoint must return schema-constrained JSON."""
 
-    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 90.0) -> None:
-        self.base_url, self.api_key, self.model, self.timeout = base_url.rstrip("/"), api_key, model, timeout
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        model: str,
+        timeout: float = 90.0,
+        attempts: int = 3,
+    ) -> None:
+        if attempts < 1:
+            raise TranslationProviderError("translation attempts must be positive")
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+        self.timeout = timeout
+        self.attempts = attempts
 
     async def translate(self, request: TranslationRequest) -> dict[int, str]:
-        prompt = json.dumps({"source_language": request.source_language, "target_language": request.target_language,
-                             "style": request.style, "segments": request.segments}, ensure_ascii=False)
+        prompt = json.dumps(
+            {
+                "source_language": request.source_language,
+                "target_language": request.target_language,
+                "style": request.style,
+                "segments": request.segments,
+            },
+            ensure_ascii=False,
+        )
         system = "Translate subtitle segments. Preserve every id. Return only JSON: {segments:[{id,translation}]}"
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.post(f"{self.base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={"model": self.model, "temperature": 0, "response_format": {"type": "json_object"},
-                          "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]})
-                response.raise_for_status()
+            response = await self._post_with_retry(
+                {
+                    "model": self.model,
+                    "temperature": 0,
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": prompt},
+                    ],
+                }
+            )
             content: str = response.json()["choices"][0]["message"]["content"]
             payload: Any = json.loads(content)
             result = {int(str(item["id"])): str(item["translation"]) for item in payload["segments"]}
@@ -49,6 +75,28 @@ class OpenAICompatibleTranslator:
             return result
         except (httpx.HTTPError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise TranslationProviderError(f"translation provider response invalid: {exc}") from exc
+
+    async def _post_with_retry(self, payload: dict[str, object]) -> httpx.Response:
+        last_error: httpx.HTTPError | None = None
+        for attempt in range(self.attempts):
+            try:
+                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    response = await client.post(
+                        f"{self.base_url}/chat/completions",
+                        headers={"Authorization": f"Bearer {self.api_key}"},
+                        json=payload,
+                    )
+                if response.status_code not in {429, 500, 502, 503, 504}:
+                    response.raise_for_status()
+                    return response
+                last_error = httpx.HTTPStatusError("transient translation response", request=response.request, response=response)
+            except httpx.TransportError as exc:
+                last_error = exc
+            if attempt < self.attempts - 1:
+                await asyncio.sleep(2 ** attempt)
+        if last_error:
+            raise last_error
+        raise TranslationProviderError("translation provider request failed")
 
     async def health_check(self) -> None:
         """Verify credentials and endpoint without sending user subtitle text."""

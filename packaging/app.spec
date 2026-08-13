@@ -7,7 +7,12 @@ a = Analysis(
     pathex=[str(project_root / "src")],
     binaries=[],
     datas=[(str(project_root / "resources"), "resources")],
-    hiddenimports=["PySide6", "PySide6.QtWidgets"],
+    hiddenimports=[
+        "PySide6",
+        "PySide6.QtWidgets",
+        "PySide6.QtMultimedia",
+        "PySide6.QtMultimediaWidgets",
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
