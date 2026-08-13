@@ -5,11 +5,14 @@ from pathlib import Path
 from whisper_subtitle.application.paths import AppPaths
 from whisper_subtitle.media.probe import MediaProbe
 from whisper_subtitle.media.scanner import MediaScanner
+from whisper_subtitle.persistence.database import Database
 from whisper_subtitle.persistence.project import SubtitleProject
 from whisper_subtitle.subtitle.format import post_process
 from whisper_subtitle.subtitle.io import write_subtitles
 from whisper_subtitle.subtitle.naming import resolve_collision, subtitle_path
 from whisper_subtitle.transcription.engine import FasterWhisperEngine, TranscriptionOptions
+from whisper_subtitle.translation.providers import TranslationProvider
+from whisper_subtitle.translation.service import TranslationService
 
 
 class SubtitleApplication:
@@ -34,3 +37,18 @@ class SubtitleApplication:
         project = SubtitleProject(source, result.language, result.segments)
         project.save(output_dir / f"{source.stem}.subtitle-project.json")
         return outputs
+
+    async def translate_project(
+        self, project_path: Path, provider: TranslationProvider, target_language: str = "ko"
+    ) -> Path:
+        """Translate a saved project and atomically write its target-language SRT."""
+        project = SubtitleProject.load(project_path)
+        database = Database(self.paths.database_file)
+        try:
+            translated = await TranslationService(provider, database).translate(project.segments, target_language)
+        finally:
+            database.close()
+        SubtitleProject(project.source_media, project.source_language, translated).save(project_path)
+        target = subtitle_path(project.source_media, target_language, "srt", project_path.parent)
+        write_subtitles(target, translated, "srt")
+        return target

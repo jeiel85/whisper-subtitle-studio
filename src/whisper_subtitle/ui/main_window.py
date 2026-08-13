@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 from pathlib import Path
 
@@ -28,6 +29,7 @@ def run_gui() -> int:
             QGridLayout,
             QHBoxLayout,
             QLabel,
+            QLineEdit,
             QMainWindow,
             QMessageBox,
             QPushButton,
@@ -48,13 +50,22 @@ def run_gui() -> int:
         def __init__(self, source: Path, output_dir: Path, options: TranscriptionOptions, formats: list[str]) -> None:
             super().__init__()
             self.source, self.output_dir, self.options, self.formats = source, output_dir, options, formats
+            self.translation_config: tuple[str, str, str] | None = None
 
         def run(self) -> None:
             try:
                 outputs = SubtitleApplication().transcribe(self.source, self.output_dir, self.options, tuple(self.formats))
+                if self.translation_config is not None:
+                    from whisper_subtitle.translation.providers import OpenAICompatibleTranslator
+
+                    base_url, api_key, model = self.translation_config
+                    project_path = self.output_dir / f"{self.source.stem}.subtitle-project.json"
+                    asyncio.run(SubtitleApplication().translate_project(
+                        project_path, OpenAICompatibleTranslator(base_url, api_key, model)
+                    ))
                 language = outputs[0].stem.split(".")[-1] if outputs else "unknown"
                 self.completed.emit(str(self.source), language)
-            except (OSError, TranscriptionError, ValueError) as exc:
+            except (OSError, RuntimeError, TranscriptionError, ValueError) as exc:
                 self.failed.emit(str(self.source), str(exc))
 
     class SubtitleWindow(QMainWindow):
@@ -228,11 +239,12 @@ def run_gui() -> int:
             for format_checkbox in (self.srt, self.vtt, self.txt, self.json):
                 layout.addWidget(format_checkbox)
             layout.addSpacing(6)
-            self.translation = QCheckBox("한국어 번역 작업 준비")
-            self.translation.setEnabled(False)
-            self.translation.setToolTip("번역 런타임 연결 기능은 아직 제공되지 않습니다.")
+            self.translation = QCheckBox("한국어 번역 생성 (원격 Provider)")
             layout.addWidget(self.translation)
-            runtime_note = QLabel("번역은 로컬 또는 원격 번역 Provider를 설정한 뒤 사용할 수 있습니다.")
+            configure_translation = QPushButton("번역 Provider 설정")
+            configure_translation.clicked.connect(self._configure_translation)
+            layout.addWidget(configure_translation)
+            runtime_note = QLabel("API 키는 현재 Windows 사용자 계정의 DPAPI로 암호화해 저장됩니다.")
             runtime_note.setObjectName("hint")
             runtime_note.setWordWrap(True)
             layout.addWidget(runtime_note)
@@ -260,11 +272,59 @@ def run_gui() -> int:
             self.vtt.setChecked("vtt" in formats)
             self.txt.setChecked("txt" in formats)
             self.json.setChecked("json" in formats)
+            self.translation.setChecked(bool(self._settings.translation.get("enabled", False)))
+            self._update_translation_state()
 
         def _save_settings(self) -> None:
             self._settings.transcription.update({"model": ["small", "base", "medium", "large-v3"][self.model.currentIndex()], "language": ["auto", "ko", "en", "ja", "zh"][self.language.currentIndex()], "device": ["auto", "cpu", "cuda"][self.device.currentIndex()]})
             self._settings.subtitle["formats"] = [name for enabled, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if enabled]
+            self._settings.translation["enabled"] = self.translation.isChecked()
             self._settings.save(self._paths.settings_file)
+
+        def _translation_ready(self) -> bool:
+            return bool(
+                str(self._settings.translation.get("base_url", "")).strip()
+                and str(self._settings.translation.get("model", "")).strip()
+                and str(self._settings.translation.get("api_key_protected", "")).strip()
+            )
+
+        def _update_translation_state(self) -> None:
+            ready = self._translation_ready()
+            self.translation.setEnabled(ready)
+            self.translation.setToolTip("" if ready else "번역 Provider 설정에서 URL, 모델, API 키를 입력하세요.")
+            if not ready:
+                self.translation.setChecked(False)
+
+        def _configure_translation(self) -> None:
+            dialog = QDialog(self)
+            dialog.setWindowTitle("OpenAI 호환 번역 Provider")
+            form = QFormLayout(dialog)
+            base_url = QLineEdit(str(self._settings.translation.get("base_url", "")))
+            base_url.setPlaceholderText("https://api.example.com/v1")
+            model = QLineEdit(str(self._settings.translation.get("model", "")))
+            model.setPlaceholderText("번역 모델 ID")
+            api_key = QLineEdit()
+            api_key.setEchoMode(QLineEdit.EchoMode.Password)
+            api_key.setPlaceholderText("새 API 키 입력 시에만 변경")
+            form.addRow("Base URL", base_url)
+            form.addRow("모델", model)
+            form.addRow("API 키", api_key)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            form.addRow(buttons)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            self._settings.translation["base_url"] = base_url.text().strip().rstrip("/")
+            self._settings.translation["model"] = model.text().strip()
+            if api_key.text():
+                try:
+                    self._settings.set_translation_api_key(api_key.text())
+                except RuntimeError as exc:
+                    QMessageBox.warning(self, "API 키 저장 실패", str(exc))
+                    return
+            self._settings.save(self._paths.settings_file)
+            self._update_translation_state()
 
         @staticmethod
         def _combo(items: list[str], current: int) -> QComboBox:
@@ -454,6 +514,17 @@ def run_gui() -> int:
                 options = TranscriptionOptions(model_names[self.model.currentIndex()], languages[self.language.currentIndex()], devices[self.device.currentIndex()])
                 output_directory = self._custom_output_directory if self.output.currentIndex() == 1 and self._custom_output_directory else source.parent
                 worker = TranscriptionWorker(source, output_directory, options, formats)
+                if self.translation.isChecked():
+                    try:
+                        worker.translation_config = (
+                            str(self._settings.translation["base_url"]),
+                            self._settings.translation_api_key(),
+                            str(self._settings.translation["model"]),
+                        )
+                    except RuntimeError as exc:
+                        item.setText(2, "실패")
+                        item.setToolTip(2, str(exc))
+                        continue
                 worker.completed.connect(lambda source_name, language, row=item: self._finished(row, source_name, language))
                 worker.failed.connect(lambda source_name, message, row=item: self._failed(row, source_name, message))
                 worker.finished.connect(lambda current=worker: self._workers.remove(current) if current in self._workers else None)

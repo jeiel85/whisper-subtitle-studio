@@ -8,11 +8,11 @@ from whisper_subtitle.translation.pipeline import (
     attach_translations,
     build_chunks,
 )
-from whisper_subtitle.translation.providers import OpenAICompatibleTranslator, TranslationRequest
+from whisper_subtitle.translation.providers import TranslationProvider, TranslationRequest
 
 
 class TranslationService:
-    def __init__(self, provider: OpenAICompatibleTranslator, database: Database) -> None:
+    def __init__(self, provider: TranslationProvider, database: Database) -> None:
         self.provider, self.database = provider, database
 
     async def translate(self, segments: list[SubtitleSegment], target_language: str = "ko", style: str = "natural") -> list[SubtitleSegment]:

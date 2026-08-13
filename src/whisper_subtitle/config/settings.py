@@ -11,7 +11,11 @@ class Settings:
     schema_version: int = 1
     transcription: dict[str, object] = field(default_factory=lambda: {"model": "small", "language": "auto", "device": "auto", "vad": True, "word_timestamps": True})
     subtitle: dict[str, object] = field(default_factory=lambda: {"formats": ["srt"], "overwrite_policy": "ask"})
-    translation: dict[str, object] = field(default_factory=lambda: {"enabled": False, "target_language": "ko", "output_suffix": "kr", "provider": "local", "quality": "balanced"})
+    translation: dict[str, object] = field(default_factory=lambda: {
+        "enabled": False, "target_language": "ko", "output_suffix": "kr",
+        "provider": "openai_compatible", "quality": "balanced", "base_url": "",
+        "model": "", "api_key_protected": "",
+    })
     folder: dict[str, object] = field(default_factory=lambda: {"recursive": True})
     privacy: dict[str, object] = field(default_factory=lambda: {"telemetry": False})
 
@@ -50,3 +54,15 @@ class Settings:
         temporary = path.with_suffix(path.suffix + ".tmp")
         temporary.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(path)
+
+    def set_translation_api_key(self, api_key: str) -> None:
+        """Store an opt-in provider credential with Windows DPAPI, never as plaintext."""
+        from whisper_subtitle.security.secrets import WindowsSecretStore
+
+        self.translation["api_key_protected"] = WindowsSecretStore.protect(api_key) if api_key else ""
+
+    def translation_api_key(self) -> str:
+        from whisper_subtitle.security.secrets import WindowsSecretStore
+
+        protected = str(self.translation.get("api_key_protected", ""))
+        return WindowsSecretStore.unprotect(protected) if protected else ""

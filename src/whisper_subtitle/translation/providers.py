@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -17,6 +17,10 @@ class TranslationRequest:
 
 class TranslationProviderError(RuntimeError):
     pass
+
+
+class TranslationProvider(Protocol):
+    async def translate(self, request: TranslationRequest) -> dict[int, str]: ...
 
 
 class OpenAICompatibleTranslator:
@@ -45,6 +49,17 @@ class OpenAICompatibleTranslator:
             return result
         except (httpx.HTTPError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise TranslationProviderError(f"translation provider response invalid: {exc}") from exc
+
+    async def health_check(self) -> None:
+        """Verify credentials and endpoint without sending user subtitle text."""
+        try:
+            async with httpx.AsyncClient(timeout=min(self.timeout, 20.0)) as client:
+                response = await client.get(
+                    f"{self.base_url}/models", headers={"Authorization": f"Bearer {self.api_key}"}
+                )
+                response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise TranslationProviderError(f"translation provider is unavailable: {exc}") from exc
 
 
 class LocalLlamaTranslator(OpenAICompatibleTranslator):
