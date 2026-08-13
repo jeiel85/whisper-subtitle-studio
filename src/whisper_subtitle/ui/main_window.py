@@ -1,15 +1,343 @@
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
+
+from whisper_subtitle.media.scanner import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, MediaScanner
+from whisper_subtitle.subtitle.io import write_subtitles
+from whisper_subtitle.transcription.engine import (
+    FasterWhisperEngine,
+    TranscriptionError,
+    TranscriptionOptions,
+)
+
 
 def run_gui() -> int:
     try:
-        from PySide6.QtWidgets import QApplication, QLabel, QMainWindow
+        from PySide6.QtCore import Qt, QThread, Signal
+        from PySide6.QtGui import QFont
+        from PySide6.QtWidgets import (
+            QAbstractItemView,
+            QApplication,
+            QCheckBox,
+            QComboBox,
+            QFileDialog,
+            QFrame,
+            QGridLayout,
+            QHBoxLayout,
+            QLabel,
+            QMainWindow,
+            QMessageBox,
+            QPushButton,
+            QSplitter,
+            QStatusBar,
+            QTreeWidget,
+            QTreeWidgetItem,
+            QVBoxLayout,
+            QWidget,
+        )
     except ImportError as exc:
         raise RuntimeError("PySide6 is not installed; install the [gui] extra") from exc
+
+    class TranscriptionWorker(QThread):
+        completed = Signal(str, str)
+        failed = Signal(str, str)
+
+        def __init__(self, source: Path, output_dir: Path, options: TranscriptionOptions, formats: list[str]) -> None:
+            super().__init__()
+            self.source, self.output_dir, self.options, self.formats = source, output_dir, options, formats
+
+        def run(self) -> None:
+            try:
+                result = FasterWhisperEngine().transcribe(self.source, self.options)
+                self.output_dir.mkdir(parents=True, exist_ok=True)
+                for fmt in self.formats:
+                    target = self.output_dir / f"{self.source.stem}.{result.language}.{fmt}"
+                    write_subtitles(target, result.segments, fmt)
+                self.completed.emit(str(self.source), result.language)
+            except (OSError, TranscriptionError, ValueError) as exc:
+                self.failed.emit(str(self.source), str(exc))
+
+    class SubtitleWindow(QMainWindow):
+        media_extensions = MediaScanner()
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._workers: list[TranscriptionWorker] = []
+            self.setAcceptDrops(True)
+            self.setWindowTitle("Whisper Subtitle Studio")
+            self.setMinimumSize(1080, 700)
+            self.resize(1240, 790)
+            self._build_ui()
+            self._refresh_runtime_status()
+
+        def _build_ui(self) -> None:
+            root = QWidget()
+            root.setObjectName("root")
+            layout = QVBoxLayout(root)
+            layout.setContentsMargins(26, 22, 26, 18)
+            layout.setSpacing(16)
+
+            header = QHBoxLayout()
+            title_box = QVBoxLayout()
+            eyebrow = QLabel("LOCAL-FIRST SUBTITLE WORKBENCH")
+            eyebrow.setObjectName("eyebrow")
+            title = QLabel("Whisper Subtitle Studio")
+            title.setObjectName("title")
+            subtitle = QLabel("미디어를 추가하면 원문 자막을 만들고, 준비된 환경에서 한국어 번역 작업으로 이어집니다.")
+            subtitle.setObjectName("subtitle")
+            title_box.addWidget(eyebrow)
+            title_box.addWidget(title)
+            title_box.addWidget(subtitle)
+            header.addLayout(title_box)
+            header.addStretch()
+            self.runtime_badge = QLabel()
+            self.runtime_badge.setObjectName("runtimeBadge")
+            header.addWidget(self.runtime_badge, alignment=Qt.AlignmentFlag.AlignTop)
+            layout.addLayout(header)
+
+            splitter = QSplitter(Qt.Orientation.Horizontal)
+            splitter.setChildrenCollapsible(False)
+            splitter.addWidget(self._build_queue_panel())
+            splitter.addWidget(self._build_settings_panel())
+            splitter.setSizes([800, 360])
+            layout.addWidget(splitter, 1)
+
+            self.setCentralWidget(root)
+            bar = QStatusBar()
+            bar.showMessage("파일 또는 폴더를 추가해 작업을 시작하세요.")
+            self.setStatusBar(bar)
+            self.setStyleSheet("""
+                QWidget#root { background: #10161f; color: #e8eef7; font-family: "Segoe UI"; }
+                QLabel#eyebrow { color: #6dd6c5; font-size: 10px; font-weight: 700; letter-spacing: 1.4px; }
+                QLabel#title { color: #f5f8fc; font-size: 28px; font-weight: 700; }
+                QLabel#subtitle { color: #91a2b8; font-size: 12px; }
+                QLabel#runtimeBadge { background: #1a3135; color: #91e2d6; border: 1px solid #28545a; border-radius: 10px; padding: 7px 11px; font-size: 11px; font-weight: 600; }
+                QFrame#panel { background: #17202c; border: 1px solid #29394b; border-radius: 12px; }
+                QLabel#panelTitle { color: #f1f5fa; font-size: 15px; font-weight: 700; }
+                QLabel#hint { color: #8fa0b5; font-size: 11px; }
+                QLabel#drop { color: #9fb1c7; font-size: 14px; font-weight: 600; border: 1px dashed #43637a; border-radius: 9px; padding: 26px; background: #142330; }
+                QTreeWidget { background: #111923; border: 1px solid #29394b; border-radius: 8px; alternate-background-color: #15202b; color: #dfe8f3; }
+                QTreeWidget::item { height: 31px; padding-left: 6px; }
+                QTreeWidget::item:selected { background: #1e5870; }
+                QPushButton { background: #263a4f; border: 1px solid #3a5871; border-radius: 7px; padding: 8px 12px; color: #edf4fc; font-weight: 600; }
+                QPushButton:hover { background: #314b64; }
+                QPushButton#primary { background: #2ca58d; border: 1px solid #53c8b2; color: #071715; }
+                QPushButton#primary:hover { background: #48bca6; }
+                QPushButton:disabled { background: #25313d; border-color: #2f3d49; color: #718095; }
+                QComboBox { background: #111923; border: 1px solid #31475d; border-radius: 6px; padding: 7px 9px; color: #e8eef7; }
+                QCheckBox { color: #c9d5e3; padding: 3px; }
+                QStatusBar { background: #0d131b; color: #94a6ba; }
+            """)
+
+        def _panel(self) -> tuple[QFrame, QVBoxLayout]:
+            panel = QFrame()
+            panel.setObjectName("panel")
+            panel_layout = QVBoxLayout(panel)
+            panel_layout.setContentsMargins(18, 18, 18, 18)
+            panel_layout.setSpacing(12)
+            return panel, panel_layout
+
+        def _build_queue_panel(self) -> QWidget:
+            panel, layout = self._panel()
+            top = QHBoxLayout()
+            labels = QVBoxLayout()
+            heading = QLabel("작업 대기열")
+            heading.setObjectName("panelTitle")
+            labels.addWidget(heading)
+            note = QLabel("지원되는 영상·오디오 파일만 대기열에 추가됩니다.")
+            note.setObjectName("hint")
+            labels.addWidget(note)
+            top.addLayout(labels)
+            top.addStretch()
+            add_file = QPushButton("파일 추가")
+            add_file.clicked.connect(self._choose_files)
+            add_folder = QPushButton("폴더 추가")
+            add_folder.clicked.connect(self._choose_folder)
+            top.addWidget(add_file)
+            top.addWidget(add_folder)
+            layout.addLayout(top)
+
+            self.drop_label = QLabel("여기에 미디어 파일을 끌어놓으세요")
+            self.drop_label.setObjectName("drop")
+            self.drop_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(self.drop_label)
+            self.queue = QTreeWidget()
+            self.queue.setHeaderLabels(["파일", "길이", "상태"])
+            self.queue.setAlternatingRowColors(True)
+            self.queue.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+            self.queue.setColumnWidth(0, 420)
+            self.queue.setColumnWidth(1, 100)
+            layout.addWidget(self.queue, 1)
+            actions = QHBoxLayout()
+            remove = QPushButton("선택 제거")
+            remove.clicked.connect(self._remove_selected)
+            self.start = QPushButton("자막 생성 시작")
+            self.start.setObjectName("primary")
+            self.start.clicked.connect(self._start_jobs)
+            actions.addWidget(remove)
+            actions.addStretch()
+            actions.addWidget(self.start)
+            layout.addLayout(actions)
+            return panel
+
+        def _build_settings_panel(self) -> QWidget:
+            panel, layout = self._panel()
+            heading = QLabel("자막 설정")
+            heading.setObjectName("panelTitle")
+            layout.addWidget(heading)
+            hint = QLabel("처리 설정은 대기열을 시작할 때 적용됩니다.")
+            hint.setObjectName("hint")
+            layout.addWidget(hint)
+            grid = QGridLayout()
+            grid.setVerticalSpacing(10)
+            self.model = self._combo(["균형 — small", "빠름 — base", "고품질 — medium", "최고품질 — large-v3"], 0)
+            self.language = self._combo(["언어 자동 감지", "한국어", "영어", "일본어", "중국어"], 0)
+            self.device = self._combo(["자동", "CPU", "NVIDIA GPU"], 0)
+            self.output = self._combo(["원본 파일 폴더", "사용자 지정 폴더"], 0)
+            for row, (name, control) in enumerate((("Whisper 모델", self.model), ("음성 언어", self.language), ("처리 장치", self.device), ("출력 위치", self.output))):
+                label = QLabel(name)
+                label.setObjectName("hint")
+                grid.addWidget(label, row, 0)
+                grid.addWidget(control, row, 1)
+            layout.addLayout(grid)
+            formats = QLabel("내보내기 형식")
+            formats.setObjectName("hint")
+            layout.addWidget(formats)
+            self.srt = QCheckBox("SRT 자막")
+            self.srt.setChecked(True)
+            self.vtt = QCheckBox("WebVTT 자막")
+            self.txt = QCheckBox("TXT 대본")
+            self.json = QCheckBox("JSON 프로젝트 데이터")
+            for format_checkbox in (self.srt, self.vtt, self.txt, self.json):
+                layout.addWidget(format_checkbox)
+            layout.addSpacing(6)
+            self.translation = QCheckBox("한국어 번역 작업 준비")
+            self.translation.setEnabled(False)
+            self.translation.setToolTip("번역 런타임 연결 기능은 아직 제공되지 않습니다.")
+            layout.addWidget(self.translation)
+            runtime_note = QLabel("번역은 로컬 또는 원격 번역 Provider를 설정한 뒤 사용할 수 있습니다.")
+            runtime_note.setObjectName("hint")
+            runtime_note.setWordWrap(True)
+            layout.addWidget(runtime_note)
+            layout.addStretch()
+            diagnostic = QPushButton("시스템 진단 다시 확인")
+            diagnostic.clicked.connect(self._refresh_runtime_status)
+            layout.addWidget(diagnostic)
+            return panel
+
+        @staticmethod
+        def _combo(items: list[str], current: int) -> QComboBox:
+            control = QComboBox()
+            control.addItems(items)
+            control.setCurrentIndex(current)
+            return control
+
+        def _refresh_runtime_status(self) -> None:
+            available = importlib.util.find_spec("faster_whisper") is not None
+            if available:
+                self.runtime_badge.setText("● Whisper 런타임 준비됨")
+                self.start.setEnabled(self.queue.topLevelItemCount() > 0)
+                self.statusBar().showMessage("Whisper 런타임이 준비되었습니다.")
+            else:
+                self.runtime_badge.setText("● Whisper 런타임 설치 필요")
+                self.start.setEnabled(False)
+                self.statusBar().showMessage("자막 생성을 위해 faster-whisper 런타임 설치가 필요합니다.")
+
+        def _choose_files(self) -> None:
+            names, _ = QFileDialog.getOpenFileNames(self, "미디어 파일 추가", "", "미디어 파일 (*.mp4 *.avi *.mkv *.mov *.wmv *.m4v *.webm *.ts *.mts *.m2ts *.mp3 *.wav *.m4a *.aac *.flac *.ogg *.opus)")
+            self._add_paths([Path(name) for name in names])
+
+        def _choose_folder(self) -> None:
+            name = QFileDialog.getExistingDirectory(self, "미디어 폴더 추가")
+            if name:
+                self._add_paths(self.media_extensions.scan(Path(name), recursive=True))
+
+        def _add_paths(self, paths: list[Path]) -> None:
+            existing = {
+                item.data(0, Qt.ItemDataRole.UserRole)
+                for index in range(self.queue.topLevelItemCount())
+                if (item := self.queue.topLevelItem(index)) is not None
+            }
+            for path in paths:
+                if not path.is_file() or path.suffix.lower() not in VIDEO_EXTENSIONS | AUDIO_EXTENSIONS:
+                    continue
+                if str(path) in existing:
+                    continue
+                item = QTreeWidgetItem([path.name, "확인 전", "대기 중"])
+                item.setData(0, Qt.ItemDataRole.UserRole, str(path))
+                item.setToolTip(0, str(path))
+                self.queue.addTopLevelItem(item)
+            self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
+            self._refresh_runtime_status()
+
+        def _remove_selected(self) -> None:
+            for item in self.queue.selectedItems():
+                self.queue.takeTopLevelItem(self.queue.indexOfTopLevelItem(item))
+            self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
+            self._refresh_runtime_status()
+
+        def _start_jobs(self) -> None:
+            formats = [name for selected, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if selected]
+            if not formats:
+                QMessageBox.warning(self, "내보내기 형식 필요", "최소 하나의 내보내기 형식을 선택하세요.")
+                return
+            model_names = ["small", "base", "medium", "large-v3"]
+            languages = ["auto", "ko", "en", "ja", "zh"]
+            devices = ["auto", "cpu", "cuda"]
+            for index in range(self.queue.topLevelItemCount()):
+                item = self.queue.topLevelItem(index)
+                if item is None:
+                    continue
+                if item.text(2) != "대기 중":
+                    continue
+                source = Path(str(item.data(0, Qt.ItemDataRole.UserRole)))
+                item.setText(2, "처리 중")
+                options = TranscriptionOptions(model_names[self.model.currentIndex()], languages[self.language.currentIndex()], devices[self.device.currentIndex()])
+                worker = TranscriptionWorker(source, source.parent, options, formats)
+                worker.completed.connect(lambda source_name, language, row=item: self._finished(row, source_name, language))
+                worker.failed.connect(lambda source_name, message, row=item: self._failed(row, source_name, message))
+                worker.finished.connect(lambda current=worker: self._workers.remove(current) if current in self._workers else None)
+                self._workers.append(worker)
+                worker.start()
+            self.start.setEnabled(False)
+
+        def _finished(self, item: QTreeWidgetItem, source: str, language: str) -> None:
+            item.setText(2, f"완료 ({language})")
+            self.statusBar().showMessage(f"자막 생성 완료: {Path(source).name}")
+            self._enable_start_if_ready()
+
+        def _failed(self, item: QTreeWidgetItem, source: str, message: str) -> None:
+            item.setText(2, "실패")
+            item.setToolTip(2, message)
+            self.statusBar().showMessage(f"작업 실패: {Path(source).name} — {message}")
+            QMessageBox.warning(self, "자막 생성 실패", f"{Path(source).name}\n\n{message}")
+            self._enable_start_if_ready()
+
+        def _enable_start_if_ready(self) -> None:
+            self.start.setEnabled(importlib.util.find_spec("faster_whisper") is not None and any(
+                item is not None and item.text(2) == "대기 중"
+                for index in range(self.queue.topLevelItemCount())
+                if (item := self.queue.topLevelItem(index)) is not None
+            ))
+
+        def dragEnterEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+            if event.mimeData().hasUrls():
+                event.acceptProposedAction()
+
+        def dropEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+            paths: list[Path] = []
+            for url in event.mimeData().urls():
+                path = Path(url.toLocalFile())
+                if path.is_dir():
+                    paths.extend(self.media_extensions.scan(path, recursive=True))
+                elif path.is_file():
+                    paths.append(path)
+            self._add_paths(paths)
+            event.acceptProposedAction()
+
     app = QApplication([])
-    window = QMainWindow()
-    window.setWindowTitle("Whisper Subtitle Studio")
-    window.setMinimumSize(960, 640)
-    window.setCentralWidget(QLabel("Drop media files here, or use the CLI to start a job."))
+    app.setFont(QFont("Segoe UI", 10))
+    window = SubtitleWindow()
     window.show()
     return app.exec()

@@ -15,5 +15,5 @@ a = Analysis(
     noarchive=False,
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="WhisperSubtitleStudio", console=True)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="WhisperSubtitleStudio", console=False)
 coll = COLLECT(exe, a.binaries, a.datas, name="WhisperSubtitleStudio")
