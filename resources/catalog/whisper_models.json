@@ -1,0 +1,5 @@
+[
+  {"id": "tiny", "engine": "faster-whisper", "repo": "Systran/faster-whisper-tiny", "revision": "", "license": "MIT"},
+  {"id": "base", "engine": "faster-whisper", "repo": "Systran/faster-whisper-base", "revision": "", "license": "MIT"},
+  {"id": "small", "engine": "faster-whisper", "repo": "Systran/faster-whisper-small", "revision": "", "license": "MIT"}
+]

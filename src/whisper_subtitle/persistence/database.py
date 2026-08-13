@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+
+class Database:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.connection = sqlite3.connect(path)
+        self.connection.row_factory = sqlite3.Row
+        self.migrate()
+
+    def migrate(self) -> None:
+        self.connection.executescript("""
+        CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS glossary (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, source_language TEXT NOT NULL,
+          target_language TEXT NOT NULL, source_term TEXT NOT NULL, target_term TEXT NOT NULL,
+          case_sensitive INTEGER NOT NULL DEFAULT 0, description TEXT, category TEXT,
+          enabled INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE TABLE IF NOT EXISTS translation_memory (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, source_language TEXT NOT NULL,
+          target_language TEXT NOT NULL, source_text TEXT NOT NULL, target_text TEXT NOT NULL,
+          approved INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(source_language, target_language, source_text)
+        );
+        CREATE TABLE IF NOT EXISTS jobs (
+          id TEXT PRIMARY KEY, source_path TEXT NOT NULL, state TEXT NOT NULL,
+          checkpoint TEXT, error_code TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        """)
+        if self.connection.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
+            self.connection.execute("INSERT INTO schema_version VALUES (1)")
+        self.connection.commit()
+
+    def close(self) -> None:
+        self.connection.close()
+

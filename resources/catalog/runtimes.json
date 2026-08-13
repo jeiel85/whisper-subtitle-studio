@@ -1,0 +1,4 @@
+{
+  "ffmpeg": {"provider": "gyan", "version": "8.1.2", "platform": "windows-x64", "archive": "zip", "url": "", "sha256": "", "required_files": ["ffmpeg.exe", "ffprobe.exe"]},
+  "llama_server": {"provider": "llama.cpp", "version": "", "platform": "windows-x64", "archive": "zip", "url": "", "sha256": "", "required_files": ["llama-server.exe"]}
+}
