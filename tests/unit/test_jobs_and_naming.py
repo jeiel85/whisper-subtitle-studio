@@ -45,6 +45,15 @@ def test_job_checkpoint_survives_recovery(tmp_path: Path) -> None:
     assert recovered[0].checkpoint["stage"] == "transcription"
 
 
+def test_failed_job_can_retry(tmp_path: Path) -> None:
+    queue = JobQueue(Database(tmp_path / "jobs.sqlite3"))
+    job = queue.add("movie.mp4")
+    queue.set_state(job, JobState.RUNNING)
+    queue.set_state(job, JobState.FAILED)
+    queue.set_state(job, JobState.QUEUED)
+    assert job.state == JobState.QUEUED
+
+
 def test_fingerprint_changes_with_content(tmp_path: Path) -> None:
     media = tmp_path / "clip.wav"
     media.write_bytes(b"a")

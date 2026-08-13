@@ -260,12 +260,15 @@ def run_gui() -> int:
             self.pause.clicked.connect(self._toggle_selected_pause)
             self.cancel = QPushButton("선택 취소")
             self.cancel.clicked.connect(self._cancel_selected)
+            self.retry = QPushButton("실패 작업 재시도")
+            self.retry.clicked.connect(self._retry_selected)
             self.start = QPushButton("자막 생성 시작")
             self.start.setObjectName("primary")
             self.start.clicked.connect(self._start_jobs)
             actions.addWidget(remove)
             actions.addWidget(self.pause)
             actions.addWidget(self.cancel)
+            actions.addWidget(self.retry)
             actions.addStretch()
             actions.addWidget(self.start)
             layout.addLayout(actions)
@@ -709,6 +712,23 @@ def run_gui() -> int:
                     item.setText(2, "취소 요청")
                     if (job := self._job_by_item.get(id(item))) is not None:
                         self._jobs.request_cancel(job)
+
+        def _retry_selected(self) -> None:
+            from whisper_subtitle.jobs.state import JobState
+
+            retried = 0
+            for item in self.queue.selectedItems():
+                job = self._job_by_item.get(id(item))
+                if job is not None and job.state == JobState.FAILED:
+                    self._jobs.set_state(job, JobState.QUEUED)
+                    job.error = None
+                    self._jobs.update_checkpoint(job, 0.0, stage="queued")
+                    item.setText(2, "대기 중")
+                    item.setToolTip(2, "")
+                    retried += 1
+            if retried:
+                self.statusBar().showMessage(f"{retried}개 실패 작업을 재시도 대기열에 넣었습니다.")
+                self._enable_start_if_ready()
 
         def _start_jobs(self) -> None:
             self._save_settings()
