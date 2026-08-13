@@ -54,3 +54,23 @@ class LocalLlamaTranslator(OpenAICompatibleTranslator):
         if not 1 <= port <= 65535:
             raise TranslationProviderError("invalid llama-server port")
         super().__init__(f"http://127.0.0.1:{port}/v1", "local-runtime", model, timeout)
+
+
+class CustomHttpTranslator:
+    """Generic JSON-over-HTTP translation adapter with strict segment validation."""
+
+    def __init__(self, url: str, headers: dict[str, str] | None = None, timeout: float = 90.0) -> None:
+        self.url, self.headers, self.timeout = url, headers or {}, timeout
+
+    async def translate(self, request: TranslationRequest) -> dict[int, str]:
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                response = await client.post(self.url, headers=self.headers, json={"source_language": request.source_language, "target_language": request.target_language, "style": request.style, "segments": request.segments})
+                response.raise_for_status()
+            payload: Any = response.json()
+            result = {int(str(item["id"])): str(item["translation"]) for item in payload["segments"]}
+            if set(result) != {int(str(item["id"])) for item in request.segments}:
+                raise TranslationProviderError("provider changed segment IDs or count")
+            return result
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            raise TranslationProviderError(f"custom translation provider response invalid: {exc}") from exc
