@@ -28,6 +28,7 @@ class RuntimeManager:
         self.root = root
 
     def install_zip(self, spec: RuntimeSpec) -> Path:
+        self.root.mkdir(parents=True, exist_ok=True)
         if not spec.url or not spec.sha256 or not spec.version:
             raise RuntimeInstallError(f"{spec.name} catalog is not pinned")
         install_dir = self.root / spec.name / spec.version

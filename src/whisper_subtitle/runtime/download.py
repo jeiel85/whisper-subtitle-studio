@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -19,14 +20,22 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download_verified(url: str, destination: Path, expected_sha256: str, min_size: int = 1) -> None:
+def download_verified(url: str, destination: Path, expected_sha256: str, min_size: int = 1, attempts: int = 3) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_dir = Path(tempfile.mkdtemp(prefix="whisper-subtitle-download-"))
     temporary = temporary_dir / (destination.name + ".download")
     try:
-        request = Request(url, headers={"User-Agent": "WhisperSubtitleStudio/0.1"})
-        with urlopen(request, timeout=60) as response, temporary.open("wb") as output:
-            shutil.copyfileobj(response, output)
+        for attempt in range(attempts):
+            try:
+                request = Request(url, headers={"User-Agent": "WhisperSubtitleStudio/0.1"})
+                with urlopen(request, timeout=60) as response, temporary.open("wb") as output:
+                    shutil.copyfileobj(response, output)
+                break
+            except Exception:
+                temporary.unlink(missing_ok=True)
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(2**attempt)
         if temporary.stat().st_size < min_size:
             raise DownloadError("downloaded file is unexpectedly small")
         if sha256(temporary).lower() != expected_sha256.lower():
@@ -38,4 +47,3 @@ def download_verified(url: str, destination: Path, expected_sha256: str, min_siz
         raise DownloadError(f"download failed: {exc}") from exc
     finally:
         shutil.rmtree(temporary_dir, ignore_errors=True)
-
