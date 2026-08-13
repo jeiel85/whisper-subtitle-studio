@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import os
 import sys
 from pathlib import Path
 
+from whisper_subtitle.application.paths import AppPaths
 from whisper_subtitle.media.probe import MediaProbe
+from whisper_subtitle.persistence.database import Database
 from whisper_subtitle.subtitle.io import write_subtitles
 from whisper_subtitle.transcription.engine import FasterWhisperEngine, TranscriptionOptions
+from whisper_subtitle.translation.providers import OpenAICompatibleTranslator
+from whisper_subtitle.translation.service import TranslationService
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -23,6 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
     transcribe.add_argument("--format", choices=("srt", "vtt", "txt", "json"), default="srt")
     transcribe.add_argument("--recursive", action="store_true")
     transcribe.add_argument("--translate", choices=("ko",), help="translate source subtitles to Korean (provider configuration required)")
+    transcribe.add_argument("--translation-base-url", help="opt-in OpenAI-compatible endpoint")
+    transcribe.add_argument("--translation-model", help="provider model name")
     commands.add_parser("gui", help="launch the optional PySide6 desktop UI")
     return parser
 
@@ -55,7 +63,20 @@ def main(argv: list[str] | None = None) -> int:
         write_subtitles(destination, result.segments, args.format)
         print(destination)
         if args.translate:
-            raise SystemExit("Korean translation requires a configured local or OpenAI-compatible provider")
+            api_key = os.environ.get("WHISPER_SUBTITLE_TRANSLATION_API_KEY")
+            if not args.translation_base_url or not args.translation_model or not api_key:
+                raise SystemExit("--translate requires --translation-base-url, --translation-model, and WHISPER_SUBTITLE_TRANSLATION_API_KEY")
+            app_paths = AppPaths.discover()
+            app_paths.ensure()
+            database = Database(app_paths.database_file)
+            try:
+                provider = OpenAICompatibleTranslator(args.translation_base_url, api_key, args.translation_model)
+                translated = asyncio.run(TranslationService(provider, database).translate(result.segments, args.translate))
+                target = output_dir / f"{path.stem}.kr.{args.format}"
+                write_subtitles(target, translated, args.format)
+                print(target)
+            finally:
+                database.close()
     return 0
 
 
