@@ -17,9 +17,12 @@ jobs:
       - shell: pwsh
         run: ./scripts/portable.ps1
       - shell: pwsh
-        run: Get-FileHash output\WhisperSubtitleStudio-Portable.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $($_.Path | Split-Path -Leaf)" } | Set-Content output\SHA256SUMS.txt
+        run: choco install innosetup --no-progress -y; ./scripts/installer.ps1
+      - shell: pwsh
+        run: Get-FileHash output\WhisperSubtitleStudio-Portable.zip,output\WhisperSubtitleStudio-0.1.0-Setup.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $($_.Path | Split-Path -Leaf)" } | Set-Content output\SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             output/WhisperSubtitleStudio-Portable.zip
+            output/WhisperSubtitleStudio-0.1.0-Setup.exe
             output/SHA256SUMS.txt
