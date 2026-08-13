@@ -19,6 +19,13 @@ def test_ffmpeg_catalog_is_pinned() -> None:
     assert len(spec.sha256) == 64
 
 
+def test_llama_catalog_is_pinned() -> None:
+    catalog = Path(__file__).parents[2] / "resources" / "catalog" / "runtimes.json"
+    spec = load_runtime_specs(catalog)["llama_server"]
+    assert spec.version == "b10410"
+    assert len(spec.sha256) == 64
+
+
 def test_whisper_catalog_has_immutable_revisions() -> None:
     from whisper_subtitle.models.catalog import load_catalog
 

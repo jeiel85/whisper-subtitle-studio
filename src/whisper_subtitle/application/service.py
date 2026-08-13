@@ -14,6 +14,7 @@ from whisper_subtitle.subtitle.format import post_process
 from whisper_subtitle.subtitle.io import write_subtitles
 from whisper_subtitle.subtitle.naming import resolve_collision, subtitle_path
 from whisper_subtitle.transcription.engine import FasterWhisperEngine, TranscriptionOptions
+from whisper_subtitle.translation.models import TranslationModelManager
 from whisper_subtitle.translation.providers import TranslationProvider
 from whisper_subtitle.translation.service import TranslationService
 
@@ -32,6 +33,10 @@ class SubtitleApplication:
             self.paths.root / "models" / "whisper",
             resources_root / "catalog" / "whisper_models.json",
         )
+        self.translation_models = TranslationModelManager(
+            self.paths.root / "models" / "translation",
+            resources_root / "catalog" / "translation_models.json",
+        )
         self.transcriber = FasterWhisperEngine()
 
     def prepare_media_runtime(self) -> Path:
@@ -40,6 +45,10 @@ class SubtitleApplication:
         ffprobe = self.runtime.find_required_file(installed, "ffprobe.exe")
         self.probe = MediaProbe(str(ffprobe))
         return ffprobe.parent
+
+    def prepare_llama_runtime(self) -> Path:
+        installed = self.runtime.install_zip(self._runtime_specs["llama_server"])
+        return self.runtime.find_required_file(installed, "llama-server.exe")
 
     def transcribe(self, source: Path, output_dir: Path, options: TranscriptionOptions,
                    formats: tuple[str, ...] = ("srt",), collision_policy: str = "rename") -> list[Path]:
