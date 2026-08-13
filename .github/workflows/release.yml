@@ -1,0 +1,25 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install -e ".[dev,gui,stt]" pyinstaller
+      - run: python -m pytest
+      - run: python -m PyInstaller --noconfirm --clean --distpath output --workpath build-pyinstaller packaging/app.spec
+      - shell: pwsh
+        run: ./scripts/portable.ps1
+      - shell: pwsh
+        run: Get-FileHash output\WhisperSubtitleStudio-Portable.zip -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $($_.Path | Split-Path -Leaf)" } | Set-Content output\SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            output/WhisperSubtitleStudio-Portable.zip
+            output/SHA256SUMS.txt
