@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 
 
@@ -39,3 +40,24 @@ class Database:
     def close(self) -> None:
         self.connection.close()
 
+    def lookup_translation(self, source_language: str, target_language: str, source_text: str) -> str | None:
+        row = self.connection.execute(
+            "SELECT target_text FROM translation_memory WHERE source_language=? AND target_language=? AND source_text=? AND approved=1",
+            (source_language, target_language, source_text),
+        ).fetchone()
+        return str(row[0]) if row else None
+
+    def remember_translation(self, source_language: str, target_language: str, source_text: str, target_text: str, approved: bool = True) -> None:
+        self.connection.execute(
+            """INSERT INTO translation_memory(source_language,target_language,source_text,target_text,approved)
+               VALUES(?,?,?,?,?) ON CONFLICT(source_language,target_language,source_text)
+               DO UPDATE SET target_text=excluded.target_text, approved=excluded.approved, updated_at=CURRENT_TIMESTAMP""",
+            (source_language, target_language, source_text, target_text, int(approved)),
+        )
+        self.connection.commit()
+
+    def active_glossary(self, source_language: str, target_language: str) -> Iterator[sqlite3.Row]:
+        return iter(self.connection.execute(
+            "SELECT source_term,target_term,case_sensitive FROM glossary WHERE source_language=? AND target_language=? AND enabled=1",
+            (source_language, target_language),
+        ))

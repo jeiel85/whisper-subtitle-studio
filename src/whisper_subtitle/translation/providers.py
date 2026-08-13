@@ -45,3 +45,12 @@ class OpenAICompatibleTranslator:
             return result
         except (httpx.HTTPError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise TranslationProviderError(f"translation provider response invalid: {exc}") from exc
+
+
+class LocalLlamaTranslator(OpenAICompatibleTranslator):
+    """llama-server's OpenAI-compatible loopback endpoint."""
+
+    def __init__(self, port: int, model: str = "local-model", timeout: float = 180.0) -> None:
+        if not 1 <= port <= 65535:
+            raise TranslationProviderError("invalid llama-server port")
+        super().__init__(f"http://127.0.0.1:{port}/v1", "local-runtime", model, timeout)

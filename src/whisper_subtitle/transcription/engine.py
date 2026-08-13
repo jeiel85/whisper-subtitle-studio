@@ -33,12 +33,22 @@ class FasterWhisperEngine:
             from faster_whisper import WhisperModel
         except ImportError as exc:
             raise TranscriptionError("faster-whisper is not installed; install the [stt] extra") from exc
-        device = "cuda" if options.device in ("auto", "cuda", "gpu") else "cpu"
-        compute = "int8" if options.compute_type == "auto" and device == "cpu" else options.compute_type
-        if compute == "auto":
-            compute = "float16" if device == "cuda" else "int8"
+        requested_device = "cuda" if options.device in ("auto", "cuda", "gpu") else "cpu"
+        candidates = [requested_device] if requested_device == "cpu" else ["cuda", "cpu"]
         try:
-            model = WhisperModel(options.model, device=device, compute_type=compute)
+            model = None
+            model_error: Exception | None = None
+            for device in candidates:
+                compute = options.compute_type
+                if compute == "auto":
+                    compute = "float16" if device == "cuda" else "int8"
+                try:
+                    model = WhisperModel(options.model, device=device, compute_type=compute)
+                    break
+                except Exception as exc:  # noqa: BLE001 - third-party runtime exposes varied initialization errors
+                    model_error = exc
+            if model is None:
+                raise TranscriptionError(f"could not initialize CPU or GPU inference: {model_error}")
             segments, info = model.transcribe(str(path), language=None if options.language == "auto" else options.language,
                 vad_filter=options.vad_filter, word_timestamps=options.word_timestamps)
             result: list[SubtitleSegment] = []
@@ -54,4 +64,3 @@ class FasterWhisperEngine:
             return TranscriptionResult(info.language, post_process(result))
         except Exception as exc:
             raise TranscriptionError(f"transcription failed: {exc}") from exc
-
