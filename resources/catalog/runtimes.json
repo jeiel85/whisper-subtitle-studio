@@ -1,4 +1,4 @@
 {
-  "ffmpeg": {"provider": "gyan", "version": "8.1.2", "platform": "windows-x64", "archive": "zip", "url": "", "sha256": "", "required_files": ["ffmpeg.exe", "ffprobe.exe"]},
+  "ffmpeg": {"provider": "gyan", "version": "9.0.1", "platform": "windows-x64", "archive": "zip", "url": "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.0.1-essentials_build.zip", "sha256": "fec81ae03971d9dd4be3ebe02e263bd2ec1d789483f931bdba5f5715e65da2e9", "required_files": ["ffmpeg.exe", "ffprobe.exe"]},
   "llama_server": {"provider": "llama.cpp", "version": "", "platform": "windows-x64", "archive": "zip", "url": "", "sha256": "", "required_files": ["llama-server.exe"]}
 }
