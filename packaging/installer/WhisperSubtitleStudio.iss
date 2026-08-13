@@ -1,5 +1,5 @@
 #define AppName "Whisper Subtitle Studio"
-#define AppVersion "0.1.0"
+#define AppVersion "1.0.0"
 [Setup]
 AppName={#AppName}
 AppVersion={#AppVersion}

@@ -17,6 +17,10 @@ For the validated local setup, run `./scripts/bootstrap.ps1`; use
 `./scripts/run.ps1` to launch the GUI and `./scripts/test.ps1 -E2E` for the
 full local verification suite.
 
+For a release candidate, run `./scripts/release.ps1 -CleanPcMediaFile <media path>`.
+It builds both distributions and verifies the packaged EXE in a new, isolated
+Windows application-data profile, without using any pre-existing app cache.
+
 The core pipeline is usable without GUI or model packages for deterministic subtitle processing and
 remote translation adapters. `faster-whisper` is intentionally optional so the application can start
 and provide actionable diagnostics before the model runtime is installed.

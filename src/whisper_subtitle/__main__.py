@@ -31,6 +31,10 @@ def build_parser() -> argparse.ArgumentParser:
     transcribe.add_argument("--translate", choices=("ko",), help="translate source subtitles to Korean (provider configuration required)")
     transcribe.add_argument("--translation-base-url", help="opt-in OpenAI-compatible endpoint")
     transcribe.add_argument("--translation-model", help="provider model name")
+    prepare = commands.add_parser("prepare", help="Download and verify managed runtimes and models")
+    prepare.add_argument("--ffmpeg", action="store_true", help="prepare the private FFmpeg runtime")
+    prepare.add_argument("--whisper-model", choices=("tiny", "base", "small", "medium", "large-v3"))
+    prepare.add_argument("--local-translation", action="store_true", help="prepare and health-check local llama.cpp translation")
     commands.add_parser("gui", help="launch the optional PySide6 desktop UI")
     return parser
 
@@ -50,6 +54,28 @@ def main(argv: list[str] | None = None) -> int:
         application.prepare_media_runtime()
         info = application.probe.probe(args.path)
         print(info.to_json())
+        return 0
+    if args.command == "prepare":
+        if not (args.ffmpeg or args.whisper_model or args.local_translation):
+            raise SystemExit("select at least one prepare option")
+        application = SubtitleApplication()
+        if args.ffmpeg:
+            print(application.prepare_media_runtime())
+        if args.whisper_model:
+            print(application.models.ensure(args.whisper_model))
+        if args.local_translation:
+            from whisper_subtitle.runtime.process import LocalLlamaServer
+
+            model_id = "qwen3-0.6b-q8"
+            server = LocalLlamaServer(
+                application.prepare_llama_runtime(), application.translation_models.ensure(model_id),
+                LocalLlamaServer.available_port(),
+            )
+            try:
+                server.start()
+                print(f"local translation runtime ready on port {server.port}")
+            finally:
+                server.stop()
         return 0
     paths = MediaScanner().scan(args.path, recursive=args.recursive)
     if not paths:

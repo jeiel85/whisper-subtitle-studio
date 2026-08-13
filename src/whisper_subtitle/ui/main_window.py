@@ -635,7 +635,7 @@ def run_gui() -> int:
             from whisper_subtitle.application.updates import UpdateCheckError, check_for_update
 
             try:
-                update = check_for_update("0.1.0")
+                update = check_for_update("1.0.0")
             except UpdateCheckError as exc:
                 QMessageBox.warning(self, "업데이트 확인 실패", str(exc))
                 return
