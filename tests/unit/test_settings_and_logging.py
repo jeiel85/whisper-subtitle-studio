@@ -1,4 +1,7 @@
 from pathlib import Path
+import sys
+
+import pytest
 
 from whisper_subtitle.config.settings import Settings
 from whisper_subtitle.diagnostics.system import verify_database
@@ -12,6 +15,7 @@ def test_settings_migrates_camel_case(tmp_path: Path) -> None:
     assert Settings.load(path).translation["target_language"] == "ko"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only by product policy")
 def test_settings_protects_translation_api_key(tmp_path: Path) -> None:
     settings = Settings()
     settings.set_translation_api_key("test-secret-value")
@@ -23,8 +27,6 @@ def test_settings_protects_translation_api_key(tmp_path: Path) -> None:
 
 
 def test_dpapi_rejects_invalid_payload() -> None:
-    import pytest
-
     with pytest.raises(SecretStoreError):
         WindowsSecretStore.unprotect("not base64!@")
 
