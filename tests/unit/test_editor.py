@@ -1,5 +1,10 @@
 from whisper_subtitle.domain.models import SubtitleSegment
-from whisper_subtitle.subtitle.editor import EditHistory, MergeSegments, ReplaceSegment, SplitSegment
+from whisper_subtitle.subtitle.editor import (
+    EditHistory,
+    MergeSegments,
+    ReplaceSegment,
+    SplitSegment,
+)
 
 
 def segment(identifier: int, start: int, end: int, text: str) -> SubtitleSegment:
