@@ -10,7 +10,7 @@ from typing import Any, cast
 class Settings:
     schema_version: int = 1
     transcription: dict[str, object] = field(default_factory=lambda: {"model": "small", "language": "auto", "device": "auto", "vad": True, "word_timestamps": True})
-    subtitle: dict[str, object] = field(default_factory=lambda: {"formats": ["srt"], "overwrite_policy": "ask"})
+    subtitle: dict[str, object] = field(default_factory=lambda: {"formats": ["srt"], "overwrite_policy": "rename"})
     translation: dict[str, object] = field(default_factory=lambda: {
         "enabled": False, "target_language": "ko", "output_suffix": "kr",
         "provider": "openai_compatible", "quality": "balanced", "base_url": "",
@@ -45,6 +45,10 @@ class Settings:
         if "outputSuffix" in translation:
             translation["output_suffix"] = translation.pop("outputSuffix")
         data["translation"] = translation or Settings().translation
+        subtitle = dict(cast(Any, data.get("subtitle", {})))
+        if subtitle.get("overwrite_policy") == "ask":
+            subtitle["overwrite_policy"] = "rename"
+        data["subtitle"] = subtitle or Settings().subtitle
         data["schema_version"] = 1
         data.pop("schemaVersion", None)
         return data

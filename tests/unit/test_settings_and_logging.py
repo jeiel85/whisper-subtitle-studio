@@ -15,6 +15,12 @@ def test_settings_migrates_camel_case(tmp_path: Path) -> None:
     assert Settings.load(path).translation["target_language"] == "ko"
 
 
+def test_settings_migrates_legacy_interactive_overwrite_to_safe_rename(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"schema_version": 1, "subtitle": {"overwrite_policy":"ask"}}', encoding="utf-8")
+    assert Settings.load(path).subtitle["overwrite_policy"] == "rename"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only by product policy")
 def test_settings_protects_translation_api_key(tmp_path: Path) -> None:
     settings = Settings()

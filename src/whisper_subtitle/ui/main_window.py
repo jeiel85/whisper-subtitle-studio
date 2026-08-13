@@ -55,6 +55,7 @@ def run_gui() -> int:
         def __init__(self, source: Path, output_dir: Path, options: TranscriptionOptions, formats: list[str]) -> None:
             super().__init__()
             self.source, self.output_dir, self.options, self.formats = source, output_dir, options, formats
+            self.collision_policy = "rename"
             self.translation_config: tuple[str, str, str, str] | None = None
             self.cancel_event, self.pause_event = Event(), Event()
 
@@ -85,7 +86,9 @@ def run_gui() -> int:
                     self.options, cancel_event=self.cancel_event, pause_event=self.pause_event,
                     progress_callback=self._report_progress, duration_ms=duration_ms,
                 )
-                outputs = application.transcribe(self.source, self.output_dir, options, tuple(self.formats))
+                outputs = application.transcribe(
+                    self.source, self.output_dir, options, tuple(self.formats), self.collision_policy,
+                )
                 if self.translation_config is not None:
                     from whisper_subtitle.runtime.process import LocalLlamaServer
                     from whisper_subtitle.translation.providers import (
@@ -282,9 +285,10 @@ def run_gui() -> int:
             self.language = self._combo(["언어 자동 감지", "한국어", "영어", "일본어", "중국어"], 0)
             self.device = self._combo(["자동", "CPU", "NVIDIA GPU"], 0)
             self.output = self._combo(["원본 파일 폴더", "사용자 지정 폴더"], 0)
+            self.collision = self._combo(["새 이름으로 저장", "기존 파일 건너뛰기", "기존 파일 덮어쓰기"], 0)
             self.output.currentIndexChanged.connect(self._choose_output_directory)
             self._custom_output_directory: Path | None = None
-            for row, (name, control) in enumerate((("Whisper 모델", self.model), ("음성 언어", self.language), ("처리 장치", self.device), ("출력 위치", self.output))):
+            for row, (name, control) in enumerate((("Whisper 모델", self.model), ("음성 언어", self.language), ("처리 장치", self.device), ("출력 위치", self.output), ("기존 자막 처리", self.collision))):
                 label = QLabel(name)
                 label.setObjectName("hint")
                 grid.addWidget(label, row, 0)
@@ -340,6 +344,10 @@ def run_gui() -> int:
             self.vtt.setChecked("vtt" in formats)
             self.txt.setChecked("txt" in formats)
             self.json.setChecked("json" in formats)
+            collision_values = ["rename", "skip", "overwrite"]
+            collision = str(self._settings.subtitle.get("overwrite_policy", "rename"))
+            if collision in collision_values:
+                self.collision.setCurrentIndex(collision_values.index(collision))
             self.translation.setChecked(bool(self._settings.translation.get("enabled", False)))
             provider = str(self._settings.translation.get("provider", "local"))
             self.translation_provider.setCurrentIndex(0 if provider == "local" else 1)
@@ -348,6 +356,7 @@ def run_gui() -> int:
         def _save_settings(self) -> None:
             self._settings.transcription.update({"model": ["small", "base", "medium", "large-v3"][self.model.currentIndex()], "language": ["auto", "ko", "en", "ja", "zh"][self.language.currentIndex()], "device": ["auto", "cpu", "cuda"][self.device.currentIndex()]})
             self._settings.subtitle["formats"] = [name for enabled, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if enabled]
+            self._settings.subtitle["overwrite_policy"] = ["rename", "skip", "overwrite"][self.collision.currentIndex()]
             self._settings.translation["enabled"] = self.translation.isChecked()
             self._settings.translation["provider"] = "local" if self.translation_provider.currentIndex() == 0 else "openai_compatible"
             self._settings.save(self._paths.settings_file)
@@ -730,6 +739,7 @@ def run_gui() -> int:
                 )
                 output_directory = self._custom_output_directory if self.output.currentIndex() == 1 and self._custom_output_directory else source.parent
                 worker = TranscriptionWorker(source, output_directory, options, formats)
+                worker.collision_policy = ["rename", "skip", "overwrite"][self.collision.currentIndex()]
                 if self.translation.isChecked():
                     try:
                         if self.translation_provider.currentIndex() == 0:
