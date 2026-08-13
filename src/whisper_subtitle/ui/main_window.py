@@ -30,6 +30,7 @@ def run_gui() -> int:
             QFrame,
             QGridLayout,
             QHBoxLayout,
+            QInputDialog,
             QLabel,
             QLineEdit,
             QMainWindow,
@@ -602,10 +603,31 @@ def run_gui() -> int:
                     continue
                 item = QTreeWidgetItem([path.name, "확인 전", "대기 중"])
                 item.setData(0, Qt.ItemDataRole.UserRole, str(path))
+                stream_index = self._select_audio_stream(path)
+                if stream_index is not None:
+                    item.setData(0, Qt.ItemDataRole.UserRole + 1, stream_index)
                 item.setToolTip(0, str(path))
                 self.queue.addTopLevelItem(item)
             self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
             self._refresh_runtime_status()
+
+        def _select_audio_stream(self, path: Path) -> int | None:
+            """Ask only when a media file has multiple usable audio streams."""
+            try:
+                application = SubtitleApplication(self._paths)
+                application.prepare_media_runtime()
+                streams = application.probe.probe(path).audio_streams
+            except RuntimeError:
+                return None
+            if len(streams) < 2:
+                return streams[0].index if streams else None
+            labels = [
+                f"#{stream.index} · {stream.language or '언어 미상'} · {stream.codec} · {stream.channels or '?'}ch"
+                + (" · 기본" if stream.default else "")
+                for stream in streams
+            ]
+            chosen, accepted = QInputDialog.getItem(self, "오디오 트랙 선택", f"{path.name}에서 사용할 오디오 트랙", labels, 0, False)
+            return streams[labels.index(chosen)].index if accepted else None
 
         def _remove_selected(self) -> None:
             for item in self.queue.selectedItems():
@@ -644,7 +666,11 @@ def run_gui() -> int:
                     continue
                 source = Path(str(item.data(0, Qt.ItemDataRole.UserRole)))
                 item.setText(2, "처리 중")
-                options = TranscriptionOptions(model_names[self.model.currentIndex()], languages[self.language.currentIndex()], devices[self.device.currentIndex()])
+                selected_stream = item.data(0, Qt.ItemDataRole.UserRole + 1)
+                options = TranscriptionOptions(
+                    model_names[self.model.currentIndex()], languages[self.language.currentIndex()],
+                    devices[self.device.currentIndex()], audio_stream_index=int(selected_stream) if selected_stream is not None else None,
+                )
                 output_directory = self._custom_output_directory if self.output.currentIndex() == 1 and self._custom_output_directory else source.parent
                 worker = TranscriptionWorker(source, output_directory, options, formats)
                 if self.translation.isChecked():
