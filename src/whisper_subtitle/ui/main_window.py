@@ -603,15 +603,22 @@ def run_gui() -> int:
 
         def _export_diagnostics(self) -> None:
             from whisper_subtitle.application.paths import AppPaths
-            from whisper_subtitle.diagnostics.system import export_bundle, verify_database
+            from whisper_subtitle.diagnostics.system import (
+                collect_managed_state,
+                export_bundle,
+                verify_database,
+            )
 
             target, _ = QFileDialog.getSaveFileName(self, "진단 ZIP 저장", "diagnostics.zip", "ZIP archive (*.zip)")
             if not target:
                 return
             paths = AppPaths.discover()
             paths.ensure()
-            runtime: dict[str, object] = {"whisper_available": importlib.util.find_spec("faster_whisper") is not None,
-                                          "database_writable": verify_database(paths.database_file)}
+            runtime: dict[str, object] = {
+                "whisper_available": importlib.util.find_spec("faster_whisper") is not None,
+                "database_writable": verify_database(paths.database_file),
+                **collect_managed_state(paths.root),
+            }
             export_bundle(Path(target), runtime)
             self.statusBar().showMessage(f"진단 ZIP 저장됨: {target}")
 

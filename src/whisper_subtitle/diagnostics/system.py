@@ -27,6 +27,24 @@ def collect() -> dict[str, object]:
     }
 
 
+def collect_managed_state(root: Path) -> dict[str, object]:
+    """Report paths and sizes only; never include media, subtitles or credentials."""
+    def files(pattern: str) -> list[str]:
+        return [str(path.relative_to(root)) for path in root.rglob(pattern)] if root.is_dir() else []
+
+    def size(path: Path) -> int:
+        return sum(item.stat().st_size for item in path.rglob("*") if item.is_file()) if path.is_dir() else 0
+
+    return {
+        "app_root": str(root),
+        "ffmpeg_binaries": files("ffmpeg.exe"),
+        "ffprobe_binaries": files("ffprobe.exe"),
+        "llama_servers": files("llama-server.exe"),
+        "whisper_model_cache_bytes": size(root / "models" / "whisper"),
+        "translation_model_cache_bytes": size(root / "models" / "translation"),
+    }
+
+
 def _physical_memory() -> int | None:
     if sys.platform != "win32":
         return None
