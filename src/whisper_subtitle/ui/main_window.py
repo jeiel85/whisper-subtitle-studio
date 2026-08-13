@@ -154,8 +154,11 @@ def run_gui() -> int:
             add_file.clicked.connect(self._choose_files)
             add_folder = QPushButton("폴더 추가")
             add_folder.clicked.connect(self._choose_folder)
+            open_project = QPushButton("프로젝트 열기")
+            open_project.clicked.connect(self._open_project)
             top.addWidget(add_file)
             top.addWidget(add_folder)
+            top.addWidget(open_project)
             layout.addLayout(top)
 
             self.drop_label = QLabel("여기에 미디어 파일을 끌어놓으세요")
@@ -252,6 +255,16 @@ def run_gui() -> int:
             name = QFileDialog.getExistingDirectory(self, "미디어 폴더 추가")
             if name:
                 self._add_paths(self.media_extensions.scan(Path(name), recursive=True))
+
+        def _open_project(self) -> None:
+            path, _ = QFileDialog.getOpenFileName(self, "자막 프로젝트 열기", "", "Subtitle Project (*.subtitle-project.json *.json)")
+            if not path:
+                return
+            try:
+                from whisper_subtitle.ui.editor import open_project_editor
+                open_project_editor(self, Path(path))
+            except (OSError, ValueError, KeyError) as exc:
+                QMessageBox.warning(self, "프로젝트 열기 실패", str(exc))
 
         def _add_paths(self, paths: list[Path]) -> None:
             existing = {
