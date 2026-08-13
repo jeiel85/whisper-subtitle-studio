@@ -56,9 +56,11 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("No media files found")
     output_dir = args.output_dir or (args.path if args.path.is_dir() else args.path.parent)
     output_dir.mkdir(parents=True, exist_ok=True)
+    app_paths = AppPaths.discover()
+    app_paths.ensure()
     engine = FasterWhisperEngine()
     for path in paths:
-        result = engine.transcribe(path, TranscriptionOptions(args.model, args.language, args.device))
+        result = engine.transcribe(path, TranscriptionOptions(args.model, args.language, args.device, download_root=app_paths.root / "models" / "whisper"))
         destination = output_dir / f"{path.stem}.{result.language}.{args.format}"
         write_subtitles(destination, result.segments, args.format)
         print(destination)
@@ -66,8 +68,6 @@ def main(argv: list[str] | None = None) -> int:
             api_key = os.environ.get("WHISPER_SUBTITLE_TRANSLATION_API_KEY")
             if not args.translation_base_url or not args.translation_model or not api_key:
                 raise SystemExit("--translate requires --translation-base-url, --translation-model, and WHISPER_SUBTITLE_TRANSLATION_API_KEY")
-            app_paths = AppPaths.discover()
-            app_paths.ensure()
             database = Database(app_paths.database_file)
             try:
                 provider = OpenAICompatibleTranslator(args.translation_base_url, api_key, args.translation_model)

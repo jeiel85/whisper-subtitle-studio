@@ -15,6 +15,7 @@ class TranscriptionOptions:
     compute_type: str = "auto"
     vad_filter: bool = True
     word_timestamps: bool = True
+    download_root: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,12 @@ class FasterWhisperEngine:
                 if compute == "auto":
                     compute = "float16" if device == "cuda" else "int8"
                 try:
-                    model = WhisperModel(options.model, device=device, compute_type=compute)
+                    model = WhisperModel(
+                        options.model,
+                        device=device,
+                        compute_type=compute,
+                        download_root=str(options.download_root) if options.download_root else None,
+                    )
                     break
                 except Exception as exc:  # noqa: BLE001 - third-party runtime exposes varied initialization errors
                     model_error = exc
