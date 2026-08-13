@@ -13,3 +13,5 @@ build/
 /runtime/
 /logs/
 /jobs/
+/output/
+/build-pyinstaller/
