@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,7 +29,13 @@ class TranscriptionError(RuntimeError):
     pass
 
 
-class FasterWhisperEngine:
+class TranscriptionEngine(ABC):
+    @abstractmethod
+    def transcribe(self, path: Path, options: TranscriptionOptions) -> TranscriptionResult:
+        raise NotImplementedError
+
+
+class FasterWhisperEngine(TranscriptionEngine):
     def transcribe(self, path: Path, options: TranscriptionOptions) -> TranscriptionResult:
         try:
             from faster_whisper import WhisperModel
@@ -70,3 +77,21 @@ class FasterWhisperEngine:
             return TranscriptionResult(info.language, post_process(result))
         except Exception as exc:
             raise TranscriptionError(f"transcription failed: {exc}") from exc
+
+
+class OpenAIWhisperEngine(TranscriptionEngine):
+    """Compatibility adapter for openai-whisper installations."""
+
+    def transcribe(self, path: Path, options: TranscriptionOptions) -> TranscriptionResult:
+        try:
+            import whisper
+        except ImportError as exc:
+            raise TranscriptionError("openai-whisper is not installed; install the compatibility extra") from exc
+        try:
+            model = whisper.load_model(options.model, download_root=str(options.download_root) if options.download_root else None)
+            result = model.transcribe(str(path), language=None if options.language == "auto" else options.language, word_timestamps=options.word_timestamps)
+            language = str(result.get("language", options.language))
+            segments = [SubtitleSegment(index, round(float(item["start"]) * 1000), round(float(item["end"]) * 1000), str(item["text"]), language) for index, item in enumerate(result["segments"], 1)]
+            return TranscriptionResult(language, post_process(segments))
+        except Exception as exc:
+            raise TranscriptionError(f"openai-whisper transcription failed: {exc}") from exc
