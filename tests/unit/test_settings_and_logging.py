@@ -1,0 +1,16 @@
+from pathlib import Path
+
+from whisper_subtitle.config.settings import Settings
+from whisper_subtitle.util.logging import configure_logging
+
+
+def test_settings_migrates_camel_case(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"schemaVersion": 1, "translation": {"targetLanguage":"ko", "outputSuffix":"kr"}}', encoding="utf-8")
+    assert Settings.load(path).translation["target_language"] == "ko"
+
+
+def test_log_redacts_credentials(tmp_path: Path) -> None:
+    path = tmp_path / "app.log"
+    configure_logging(path).warning("Authorization: Bearer secret-token")
+    assert "secret-token" not in path.read_text(encoding="utf-8")
