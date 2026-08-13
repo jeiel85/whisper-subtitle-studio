@@ -34,7 +34,8 @@ class TranslationService:
                 [{"id": item.id, "text": item.source_text} for item in chunk.segments], style)
             translations.update(await self.provider.translate(request))
         translated = attach_translations(segments, translations, glossary)
-        errors = TranslationQA().validate(segments, translated, glossary)
+        qa = TranslationQA()
+        errors = qa.validate(segments, translated, glossary)
         if errors:
             raise ValueError("translation QA failed: " + "; ".join(errors))
         for source, translated_segment in zip(segments, translated):

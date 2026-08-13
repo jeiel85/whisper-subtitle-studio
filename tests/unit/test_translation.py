@@ -1,6 +1,11 @@
 from whisper_subtitle.domain.models import SubtitleSegment
 from whisper_subtitle.persistence.database import Database
-from whisper_subtitle.translation.pipeline import GlossaryEntry, TranslationQA, build_chunks
+from whisper_subtitle.translation.pipeline import (
+    GlossaryEntry,
+    TranslationQA,
+    build_chunks,
+    select_for_review,
+)
 
 
 def test_chunks_keep_context_and_ids() -> None:
@@ -21,3 +26,9 @@ def test_translation_memory_round_trip(tmp_path) -> None:
     database.remember_translation("en", "ko", "hello", "안녕하세요")
     assert database.lookup_translation("en", "ko", "hello") == "안녕하세요"
     database.close()
+
+
+def test_selective_reviewer_flags_short_low_confidence_segment() -> None:
+    source = [SubtitleSegment(1, 0, 1000, "hello", "en", confidence=-2.0)]
+    translated = [SubtitleSegment(1, 0, 1000, "hello", "en", "안녕하세요")]
+    assert select_for_review(source, translated) == [1]

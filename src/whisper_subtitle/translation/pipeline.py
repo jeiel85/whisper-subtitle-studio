@@ -38,6 +38,27 @@ class TranslationQA:
                     errors.append(f"segment {original.id} violates glossary: {entry.source_term}")
         return errors
 
+    def score(self, source: list[SubtitleSegment], translated: list[SubtitleSegment], glossary: Sequence[GlossaryEntry] = ()) -> tuple[int, list[str]]:
+        errors = self.validate(source, translated, glossary)
+        score = max(0, 100 - 20 * len(errors))
+        for original, result in zip(source, translated):
+            if result.translated_text and len(result.translated_text) / max(1, result.duration_ms / 1000) > 18:
+                errors.append(f"segment {original.id} has excessive Korean CPS")
+                score = max(0, score - 10)
+        return score, errors
+
+
+def select_for_review(source: list[SubtitleSegment], translated: list[SubtitleSegment], threshold: int = 85) -> list[int]:
+    """Returns segment IDs requiring reviewer attention without altering subtitles."""
+    candidates: list[int] = []
+    for original, result in zip(source, translated):
+        low_confidence = original.confidence is not None and original.confidence < -1.0
+        needs_review = "needs_review" in original.flags
+        excessive_cps = bool(result.translated_text) and len(result.translated_text or "") / max(1, result.duration_ms / 1000) > 18
+        if low_confidence or needs_review or excessive_cps:
+            candidates.append(original.id)
+    return candidates
+
 
 def _contains(text: str, term: str, case_sensitive: bool) -> bool:
     return term in text if case_sensitive else term.casefold() in text.casefold()
