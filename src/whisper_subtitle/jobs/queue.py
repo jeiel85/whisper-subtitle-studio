@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from threading import Event, Lock
 from uuid import uuid4
@@ -15,6 +16,7 @@ class Job:
     state: JobState = JobState.QUEUED
     progress: float = 0.0
     error: str | None = None
+    checkpoint: dict[str, object] = field(default_factory=dict)
     cancel: Event = field(default_factory=Event, repr=False)
     pause: Event = field(default_factory=Event, repr=False)
 
@@ -41,6 +43,14 @@ class JobQueue:
             job.state = transition(job.state, target)
             self._persist(job)
 
+    def update_checkpoint(self, job: Job, progress: float, **metadata: object) -> None:
+        if not 0.0 <= progress <= 1.0:
+            raise ValueError("job progress must be between 0 and 1")
+        with self._lock:
+            job.progress = progress
+            job.checkpoint.update(metadata | {"progress": progress})
+            self._persist(job)
+
     def request_cancel(self, job: Job) -> None:
         job.cancel.set()
         if job.state in {JobState.QUEUED, JobState.PAUSED, JobState.RUNNING}:
@@ -62,7 +72,12 @@ class JobQueue:
         recovered: list[Job] = []
         for row in self._database.recoverable_jobs():
             state = JobState.QUEUED if row["state"] == JobState.RUNNING.value else JobState(row["state"])
-            job = Job(str(row["source_path"]), str(row["id"]), state, error=row["error_code"])
+            try:
+                checkpoint = json.loads(row["checkpoint"] or "{}")
+            except json.JSONDecodeError:
+                checkpoint = {}
+            progress = float(checkpoint.get("progress", 0.0))
+            job = Job(str(row["source_path"]), str(row["id"]), state, progress, row["error_code"], checkpoint)
             recovered.append(job)
         with self._lock:
             self._jobs.extend(recovered)
@@ -70,4 +85,7 @@ class JobQueue:
 
     def _persist(self, job: Job) -> None:
         if self._database:
-            self._database.save_job(job.id, job.source, job.state, error_code=job.error)
+            self._database.save_job(
+                job.id, job.source, job.state,
+                checkpoint=json.dumps(job.checkpoint, ensure_ascii=False, sort_keys=True), error_code=job.error,
+            )

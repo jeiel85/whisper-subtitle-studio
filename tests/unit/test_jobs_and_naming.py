@@ -35,6 +35,16 @@ def test_job_recovery_turns_interrupted_job_into_queue(tmp_path: Path) -> None:
     assert recovered[0].state == JobState.QUEUED
 
 
+def test_job_checkpoint_survives_recovery(tmp_path: Path) -> None:
+    database = Database(tmp_path / "jobs.sqlite3")
+    queue = JobQueue(database)
+    job = queue.add("movie.mp4")
+    queue.update_checkpoint(job, 0.42, stage="transcription", segment=12)
+    recovered = JobQueue(database).recover()
+    assert recovered[0].progress == 0.42
+    assert recovered[0].checkpoint["stage"] == "transcription"
+
+
 def test_fingerprint_changes_with_content(tmp_path: Path) -> None:
     media = tmp_path / "clip.wav"
     media.write_bytes(b"a")
