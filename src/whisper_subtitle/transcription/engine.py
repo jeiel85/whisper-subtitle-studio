@@ -25,6 +25,7 @@ class TranscriptionOptions:
     pause_event: Event | None = None
     progress_callback: Callable[[float], None] | None = None
     duration_ms: int | None = None
+    audio_stream_index: int | None = None
 
 
 @dataclass(frozen=True)

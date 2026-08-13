@@ -23,6 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     transcribe.add_argument("--model", default="small")
     transcribe.add_argument("--language", default="auto")
     transcribe.add_argument("--device", default="auto")
+    transcribe.add_argument("--audio-stream", type=int, help="ffprobe audio stream index for multi-track media")
     transcribe.add_argument("--format", choices=("srt", "vtt", "txt", "json"), default="srt")
     transcribe.add_argument("--recursive", action="store_true")
     transcribe.add_argument("--collision", choices=("skip", "overwrite", "rename"), default="rename")
@@ -61,7 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     application = SubtitleApplication(app_paths)
     for path in paths:
         outputs = application.transcribe(
-            path, output_dir, TranscriptionOptions(args.model, args.language, args.device),
+            path, output_dir, TranscriptionOptions(
+                args.model, args.language, args.device, audio_stream_index=args.audio_stream,
+            ),
             (args.format,), args.collision,
         )
         for destination in outputs:

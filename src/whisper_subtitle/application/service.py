@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 from whisper_subtitle.application.paths import AppPaths
+from whisper_subtitle.media.audio import AudioExtractionError, choose_audio_stream, extract_pcm
 from whisper_subtitle.media.probe import MediaProbe
 from whisper_subtitle.media.scanner import MediaScanner
 from whisper_subtitle.models.manager import WhisperModelManager
@@ -52,12 +55,32 @@ class SubtitleApplication:
 
     def transcribe(self, source: Path, output_dir: Path, options: TranscriptionOptions,
                    formats: tuple[str, ...] = ("srt",), collision_policy: str = "rename") -> list[Path]:
-        self.prepare_media_runtime()
+        ffmpeg_bin = self.prepare_media_runtime()
+        try:
+            media = self.probe.probe(source)
+            stream = next(
+                (item for item in media.audio_streams if item.index == options.audio_stream_index), None
+            ) if options.audio_stream_index is not None else choose_audio_stream(
+                media.audio_streams, None if options.language == "auto" else options.language
+            )
+            if stream is None:
+                raise AudioExtractionError(f"audio stream {options.audio_stream_index} does not exist")
+        except (AudioExtractionError, RuntimeError) as exc:
+            raise RuntimeError(f"media audio preparation failed: {exc}") from exc
+        temporary_dir: Path | None = None
+        transcription_source = source
+        if len(media.audio_streams) > 1 or options.audio_stream_index is not None:
+            temporary_dir = Path(tempfile.mkdtemp(prefix="audio-", dir=self.paths.root / "cache"))
+            transcription_source = extract_pcm(str(ffmpeg_bin / "ffmpeg.exe"), source, stream, temporary_dir / "selected.wav")
         options = TranscriptionOptions(**{
             **options.__dict__, "download_root": self.paths.root / "models" / "whisper",
             "model_path": self.models.ensure(options.model),
         })
-        result = self.transcriber.transcribe(source, options)
+        try:
+            result = self.transcriber.transcribe(transcription_source, options)
+        finally:
+            if temporary_dir:
+                shutil.rmtree(temporary_dir, ignore_errors=True)
         outputs = []
         for fmt in formats:
             target = resolve_collision(subtitle_path(source, result.language, fmt, output_dir), collision_policy)
