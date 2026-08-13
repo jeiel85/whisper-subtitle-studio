@@ -26,6 +26,12 @@ def test_llama_catalog_is_pinned() -> None:
     assert len(spec.sha256) == 64
 
 
+def test_local_runtime_finds_loopback_port() -> None:
+    from whisper_subtitle.runtime.process import LocalLlamaServer
+
+    assert 1 <= LocalLlamaServer.available_port() <= 65535
+
+
 def test_whisper_catalog_has_immutable_revisions() -> None:
     from whisper_subtitle.models.catalog import load_catalog
 

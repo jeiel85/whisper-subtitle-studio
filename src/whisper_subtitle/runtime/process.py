@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -47,6 +48,12 @@ class LocalLlamaServer:
                 self.process.kill()
                 self.process.wait(timeout=5)
         self.process = None
+
+    @staticmethod
+    def available_port() -> int:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            return int(listener.getsockname()[1])
 
     @staticmethod
     def validate_local_url(url: str) -> None:

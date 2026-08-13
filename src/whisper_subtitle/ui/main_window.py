@@ -54,7 +54,7 @@ def run_gui() -> int:
         def __init__(self, source: Path, output_dir: Path, options: TranscriptionOptions, formats: list[str]) -> None:
             super().__init__()
             self.source, self.output_dir, self.options, self.formats = source, output_dir, options, formats
-            self.translation_config: tuple[str, str, str] | None = None
+            self.translation_config: tuple[str, str, str, str] | None = None
             self.cancel_event, self.pause_event = Event(), Event()
 
         def request_cancel(self) -> None:
@@ -86,13 +86,28 @@ def run_gui() -> int:
                 )
                 outputs = application.transcribe(self.source, self.output_dir, options, tuple(self.formats))
                 if self.translation_config is not None:
-                    from whisper_subtitle.translation.providers import OpenAICompatibleTranslator
+                    from whisper_subtitle.runtime.process import LocalLlamaServer
+                    from whisper_subtitle.translation.providers import (
+                        LocalLlamaTranslator,
+                        OpenAICompatibleTranslator,
+                    )
 
-                    base_url, api_key, model = self.translation_config
+                    provider_kind, base_url, api_key, model = self.translation_config
                     project_path = self.output_dir / f"{self.source.stem}.subtitle-project.json"
-                    asyncio.run(SubtitleApplication().translate_project(
-                        project_path, OpenAICompatibleTranslator(base_url, api_key, model)
-                    ))
+                    if provider_kind == "local":
+                        server = LocalLlamaServer(
+                            application.prepare_llama_runtime(), application.translation_models.ensure(model),
+                            LocalLlamaServer.available_port(),
+                        )
+                        try:
+                            server.start()
+                            asyncio.run(application.translate_project(project_path, LocalLlamaTranslator(server.port, model)))
+                        finally:
+                            server.stop()
+                    else:
+                        asyncio.run(application.translate_project(
+                            project_path, OpenAICompatibleTranslator(base_url, api_key, model)
+                        ))
                 language = outputs[0].stem.split(".")[-1] if outputs else "unknown"
                 self.completed.emit(str(self.source), language)
             except TranscriptionCancelled:
@@ -278,12 +293,15 @@ def run_gui() -> int:
             for format_checkbox in (self.srt, self.vtt, self.txt, self.json):
                 layout.addWidget(format_checkbox)
             layout.addSpacing(6)
-            self.translation = QCheckBox("한국어 번역 생성 (원격 Provider)")
+            self.translation = QCheckBox("한국어 번역 생성 (.kr.srt)")
             layout.addWidget(self.translation)
+            self.translation_provider = self._combo(["로컬 Qwen (자동 준비)", "원격 OpenAI 호환"], 0)
+            self.translation_provider.currentIndexChanged.connect(self._update_translation_state)
+            layout.addWidget(self.translation_provider)
             configure_translation = QPushButton("번역 Provider 설정")
             configure_translation.clicked.connect(self._configure_translation)
             layout.addWidget(configure_translation)
-            runtime_note = QLabel("API 키는 현재 Windows 사용자 계정의 DPAPI로 암호화해 저장됩니다.")
+            runtime_note = QLabel("로컬 모델은 PC에서만 처리합니다. 원격 API 키는 Windows DPAPI로 암호화해 저장됩니다.")
             runtime_note.setObjectName("hint")
             runtime_note.setWordWrap(True)
             layout.addWidget(runtime_note)
@@ -312,15 +330,20 @@ def run_gui() -> int:
             self.txt.setChecked("txt" in formats)
             self.json.setChecked("json" in formats)
             self.translation.setChecked(bool(self._settings.translation.get("enabled", False)))
+            provider = str(self._settings.translation.get("provider", "local"))
+            self.translation_provider.setCurrentIndex(0 if provider == "local" else 1)
             self._update_translation_state()
 
         def _save_settings(self) -> None:
             self._settings.transcription.update({"model": ["small", "base", "medium", "large-v3"][self.model.currentIndex()], "language": ["auto", "ko", "en", "ja", "zh"][self.language.currentIndex()], "device": ["auto", "cpu", "cuda"][self.device.currentIndex()]})
             self._settings.subtitle["formats"] = [name for enabled, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if enabled]
             self._settings.translation["enabled"] = self.translation.isChecked()
+            self._settings.translation["provider"] = "local" if self.translation_provider.currentIndex() == 0 else "openai_compatible"
             self._settings.save(self._paths.settings_file)
 
         def _translation_ready(self) -> bool:
+            if self.translation_provider.currentIndex() == 0:
+                return True
             return bool(
                 str(self._settings.translation.get("base_url", "")).strip()
                 and str(self._settings.translation.get("model", "")).strip()
@@ -569,11 +592,13 @@ def run_gui() -> int:
                 worker = TranscriptionWorker(source, output_directory, options, formats)
                 if self.translation.isChecked():
                     try:
-                        worker.translation_config = (
-                            str(self._settings.translation["base_url"]),
-                            self._settings.translation_api_key(),
-                            str(self._settings.translation["model"]),
-                        )
+                        if self.translation_provider.currentIndex() == 0:
+                            worker.translation_config = ("local", "", "", "qwen3-0.6b-q8")
+                        else:
+                            worker.translation_config = (
+                                "remote", str(self._settings.translation["base_url"]),
+                                self._settings.translation_api_key(), str(self._settings.translation["model"]),
+                            )
                     except RuntimeError as exc:
                         item.setText(2, "실패")
                         item.setToolTip(2, str(exc))
