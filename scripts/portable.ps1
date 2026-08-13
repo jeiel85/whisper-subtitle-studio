@@ -1,11 +1,11 @@
 param(
-    [string]$Input = "output\WhisperSubtitleStudio",
-    [string]$Output = "output\WhisperSubtitleStudio-Portable.zip"
+    [string]$SourceDirectory = "output\WhisperSubtitleStudio",
+    [string]$ArchivePath = "output\WhisperSubtitleStudio-Portable.zip"
 )
 
 $ErrorActionPreference = "Stop"
-if (!(Test-Path -LiteralPath $Input)) { throw "Build output not found: $Input" }
-$portableFlag = Join-Path $Input "portable.flag"
+if (!(Test-Path -LiteralPath $SourceDirectory)) { throw "Build output not found: $SourceDirectory" }
+$portableFlag = Join-Path $SourceDirectory "portable.flag"
 New-Item -ItemType File -Force -Path $portableFlag | Out-Null
-Compress-Archive -Path (Join-Path $Input "*") -DestinationPath $Output -Force
+Compress-Archive -Path (Join-Path $SourceDirectory "*") -DestinationPath $ArchivePath -Force
 Remove-Item -LiteralPath $portableFlag -Force
