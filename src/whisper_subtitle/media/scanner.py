@@ -23,6 +23,4 @@ class MediaScanner:
             return False
         if path.is_symlink() and not follow_symlinks:
             return False
-        if not include_hidden and any(part.startswith(".") for part in path.parts):
-            return False
-        return True
+        return include_hidden or not any(part.startswith(".") for part in path.parts)
