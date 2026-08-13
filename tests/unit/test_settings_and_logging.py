@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from whisper_subtitle.config.settings import Settings
+from whisper_subtitle.diagnostics.system import verify_database
 from whisper_subtitle.util.logging import configure_logging
 
 
@@ -14,3 +15,7 @@ def test_log_redacts_credentials(tmp_path: Path) -> None:
     path = tmp_path / "app.log"
     configure_logging(path).warning("Authorization: Bearer secret-token")
     assert "secret-token" not in path.read_text(encoding="utf-8")
+
+
+def test_diagnostics_can_write_database(tmp_path: Path) -> None:
+    assert verify_database(tmp_path / "diagnostics.sqlite3")
