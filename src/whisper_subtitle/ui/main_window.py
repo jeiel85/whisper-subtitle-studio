@@ -254,7 +254,8 @@ def run_gui() -> int:
                 value = str(transcription.get(key, values[0]))
                 if value in values:
                     control.setCurrentIndex(values.index(value))
-            formats = set(self._settings.subtitle.get("formats", ["srt"]))
+            configured_formats = self._settings.subtitle.get("formats", ["srt"])
+            formats = set(configured_formats) if isinstance(configured_formats, list) else {"srt"}
             self.srt.setChecked("srt" in formats)
             self.vtt.setChecked("vtt" in formats)
             self.txt.setChecked("txt" in formats)
