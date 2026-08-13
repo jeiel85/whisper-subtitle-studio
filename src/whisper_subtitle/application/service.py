@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from whisper_subtitle.subtitle.io import write_subtitles
 from whisper_subtitle.subtitle.naming import resolve_collision, subtitle_path
 from whisper_subtitle.transcription.engine import FasterWhisperEngine, TranscriptionOptions
 from whisper_subtitle.translation.models import TranslationModelManager
+from whisper_subtitle.translation.pipeline import TranslationQA, select_for_review
 from whisper_subtitle.translation.providers import TranslationProvider
 from whisper_subtitle.translation.service import TranslationService
 
@@ -105,4 +107,16 @@ class SubtitleApplication:
         SubtitleProject(project.source_media, project.source_language, translated).save(project_path)
         target = subtitle_path(project.source_media, target_language, "srt", project_path.parent)
         write_subtitles(target, translated, "srt")
+        score, warnings = TranslationQA().score(project.segments, translated)
+        qa_path = project_path.with_name(f"{project_path.stem}.{target_language}.qa.json")
+        temporary = qa_path.with_suffix(qa_path.suffix + ".tmp")
+        temporary.write_text(json.dumps({
+            "schema_version": 1,
+            "source_language": project.source_language,
+            "target_language": target_language,
+            "score": score,
+            "warnings": warnings,
+            "review_segment_ids": select_for_review(project.segments, translated),
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(qa_path)
         return target
