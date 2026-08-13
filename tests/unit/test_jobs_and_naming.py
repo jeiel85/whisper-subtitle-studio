@@ -1,0 +1,27 @@
+from pathlib import Path
+
+import pytest
+
+from whisper_subtitle.jobs.queue import JobQueue
+from whisper_subtitle.jobs.state import JobState
+from whisper_subtitle.subtitle.naming import resolve_collision, subtitle_path
+
+
+def test_job_lifecycle() -> None:
+    queue = JobQueue()
+    job = queue.add("movie.mp4")
+    queue.set_state(job, JobState.RUNNING)
+    queue.request_pause(job)
+    queue.resume(job)
+    queue.request_cancel(job)
+    assert job.state == JobState.CANCELLED
+
+
+def test_collision_policy(tmp_path: Path) -> None:
+    target = subtitle_path(tmp_path / "movie.mp4", "ko", "srt")
+    target.write_text("x")
+    assert resolve_collision(target, "skip") is None
+    assert resolve_collision(target, "rename") == tmp_path / "movie.kr.1.srt"
+    with pytest.raises(FileExistsError):
+        resolve_collision(target, "ask")
+
