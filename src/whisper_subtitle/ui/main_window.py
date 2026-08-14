@@ -340,13 +340,15 @@ def run_gui() -> int:
             self.drop_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(self.drop_label)
             self.queue = QTreeWidget()
-            self.queue.setHeaderLabels(["파일", "길이", "상태", "진행률"])
+            # The status cell is the single source of truth for job progress.
+            # A second progress bar made the same percentage look inconsistent
+            # when stage updates temporarily replaced its value.
+            self.queue.setHeaderLabels(["파일", "길이", "상태"])
             self.queue.setAlternatingRowColors(True)
             self.queue.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             self.queue.setColumnWidth(0, 420)
             self.queue.setColumnWidth(1, 100)
             self.queue.setColumnWidth(2, 160)
-            self.queue.setColumnWidth(3, 150)
             layout.addWidget(self.queue, 1)
             actions = QGridLayout()
             actions.setSpacing(8)
@@ -815,16 +817,10 @@ def run_gui() -> int:
                     continue
                 if str(path) in existing:
                     continue
-                item = QTreeWidgetItem([path.name, "확인 전", "대기 중", "0%"])
+                item = QTreeWidgetItem([path.name, "확인 전", "대기 중"])
                 item.setData(0, Qt.ItemDataRole.UserRole, str(path))
                 item.setToolTip(0, str(path))
                 self.queue.addTopLevelItem(item)
-                bar = QProgressBar()
-                bar.setRange(0, 100)
-                bar.setValue(0)
-                bar.setTextVisible(True)
-                bar.setFormat("%p%")
-                self.queue.setItemWidget(item, 3, bar)
                 try:
                     self._job_by_item[id(item)] = self._jobs.add(str(path))
                 except ValueError:
@@ -980,7 +976,6 @@ def run_gui() -> int:
                     continue
                 source = Path(str(item.data(0, Qt.ItemDataRole.UserRole)))
                 item.setText(2, "준비 중")
-                self._set_progress(item, 0)
                 from whisper_subtitle.jobs.state import JobState
 
                 job = self._job_by_item.get(id(item))
@@ -1022,7 +1017,6 @@ def run_gui() -> int:
 
         def _finished(self, item: QTreeWidgetItem, source: str, language: str) -> None:
             item.setText(2, f"완료 ({language})")
-            self._set_progress(item, 100)
             from whisper_subtitle.jobs.state import JobState
 
             if (job := self._job_by_item.get(id(item))) is not None:
@@ -1050,26 +1044,12 @@ def run_gui() -> int:
 
         def _progress(self, item: QTreeWidgetItem, source: str, percent: int) -> None:
             item.setText(2, f"처리 중 ({percent}%)")
-            self._set_progress(item, percent)
             if (job := self._job_by_item.get(id(item))) is not None:
                 self._jobs.update_checkpoint(job, percent / 100, stage="transcription")
 
         def _stage(self, item: QTreeWidgetItem, source: str, stage: str) -> None:
             item.setText(2, stage)
-            widget = self.queue.itemWidget(item, 3)
-            if isinstance(widget, QProgressBar):
-                widget.setRange(0, 0)
-                widget.setFormat("처리 중")
             self.statusBar().showMessage(f"{Path(source).name}: {stage}")
-
-        def _set_progress(self, item: QTreeWidgetItem, percent: int) -> None:
-            value = max(0, min(100, percent))
-            item.setText(3, "")
-            widget = self.queue.itemWidget(item, 3)
-            if isinstance(widget, QProgressBar):
-                widget.setRange(0, 100)
-                widget.setFormat("%p%")
-                widget.setValue(value)
 
         def _release_worker(self, item: QTreeWidgetItem, worker: TranscriptionWorker) -> None:
             if worker in self._workers:
