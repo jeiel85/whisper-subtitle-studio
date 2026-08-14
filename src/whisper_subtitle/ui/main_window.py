@@ -16,7 +16,7 @@ from whisper_subtitle.transcription.engine import (
 
 def run_gui() -> int:
     try:
-        from PySide6.QtCore import Qt, QThread, Signal
+        from PySide6.QtCore import Qt, QThread, QTimer, Signal
         from PySide6.QtGui import QFont
         from PySide6.QtWidgets import (
             QAbstractItemView,
@@ -52,6 +52,7 @@ def run_gui() -> int:
         failed = Signal(str, str)
         cancelled = Signal(str)
         progress = Signal(str, int)
+        stage = Signal(str, str)
 
         def __init__(self, source: Path, output_dir: Path, options: TranscriptionOptions, formats: list[str]) -> None:
             super().__init__()
@@ -77,6 +78,7 @@ def run_gui() -> int:
             try:
                 from dataclasses import replace
 
+                self.stage.emit(str(self.source), "미디어 분석 준비 중")
                 application = SubtitleApplication()
                 try:
                     application.prepare_media_runtime()
@@ -87,6 +89,7 @@ def run_gui() -> int:
                     self.options, cancel_event=self.cancel_event, pause_event=self.pause_event,
                     progress_callback=self._report_progress, duration_ms=duration_ms,
                 )
+                self.stage.emit(str(self.source), "모델 로드 및 자막 생성 중")
                 outputs = application.transcribe(
                     self.source, self.output_dir, options, tuple(self.formats), self.collision_policy,
                 )
@@ -287,6 +290,8 @@ def run_gui() -> int:
                 QPushButton:disabled { background: #25313d; border-color: #2f3d49; color: #718095; }
                 QComboBox { background: #111923; border: 1px solid #31475d; border-radius: 6px; padding: 7px 9px; color: #e8eef7; }
                 QCheckBox { color: #c9d5e3; padding: 3px; }
+                QProgressBar { background: #0e1721; border: 1px solid #38516a; border-radius: 6px; min-height: 14px; color: #dcecf7; text-align: center; }
+                QProgressBar::chunk { background: #2ca58d; border-radius: 5px; }
                 QStatusBar { background: #0d131b; color: #94a6ba; }
             """)
 
@@ -364,7 +369,8 @@ def run_gui() -> int:
                 actions.addWidget(button, 0, column)
             for column, button in enumerate((self.cancel, stop_all, self.retry)):
                 actions.addWidget(button, 1, column)
-            actions.setColumnStretch(3, 1)
+            for column in range(5):
+                actions.setColumnStretch(column, 1)
             actions.addWidget(self.start, 1, 4)
             layout.addLayout(actions)
             return panel
@@ -810,6 +816,7 @@ def run_gui() -> int:
                 bar.setRange(0, 100)
                 bar.setValue(0)
                 bar.setTextVisible(True)
+                bar.setFormat("%p%")
                 self.queue.setItemWidget(item, 3, bar)
                 try:
                     self._job_by_item[id(item)] = self._jobs.add(str(path))
@@ -948,7 +955,9 @@ def run_gui() -> int:
             if not formats:
                 QMessageBox.warning(self, "내보내기 형식 필요", "최소 하나의 내보내기 형식을 선택하세요.")
                 return
-            self._start_next_job(formats)
+            self.start.setEnabled(False)
+            self.statusBar().showMessage("작업을 시작하는 중입니다…")
+            QTimer.singleShot(0, lambda: self._start_next_job(formats))
 
         def _start_next_job(self, formats: list[str]) -> None:
             if self._workers_by_item:
@@ -994,6 +1003,7 @@ def run_gui() -> int:
                 worker.completed.connect(lambda source_name, language, row=item: self._finished(row, source_name, language))
                 worker.failed.connect(lambda source_name, message, row=item: self._failed(row, source_name, message))
                 worker.cancelled.connect(lambda source_name, row=item: self._cancelled(row, source_name))
+                worker.stage.connect(lambda source_name, stage, row=item: self._stage(row, source_name, stage))
                 worker.progress.connect(lambda source_name, percent, row=item: self._progress(row, source_name, percent))
                 worker.finished.connect(lambda current=worker, row=item: self._release_worker(row, current))
                 self._workers.append(worker)
@@ -1032,15 +1042,18 @@ def run_gui() -> int:
             self._enable_start_if_ready()
 
         def _progress(self, item: QTreeWidgetItem, source: str, percent: int) -> None:
-            if item.text(2) in ("준비 중", "처리 중") or item.text(2).startswith("처리 중"):
-                item.setText(2, f"처리 중 ({percent}%)")
+            item.setText(2, f"처리 중 ({percent}%)")
             self._set_progress(item, percent)
             if (job := self._job_by_item.get(id(item))) is not None:
                 self._jobs.update_checkpoint(job, percent / 100, stage="transcription")
 
+        def _stage(self, item: QTreeWidgetItem, source: str, stage: str) -> None:
+            item.setText(2, stage)
+            self.statusBar().showMessage(f"{Path(source).name}: {stage}")
+
         def _set_progress(self, item: QTreeWidgetItem, percent: int) -> None:
             value = max(0, min(100, percent))
-            item.setText(3, f"{value}%")
+            item.setText(3, "")
             widget = self.queue.itemWidget(item, 3)
             if isinstance(widget, QProgressBar):
                 widget.setValue(value)
