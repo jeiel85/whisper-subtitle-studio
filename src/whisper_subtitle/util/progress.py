@@ -50,6 +50,7 @@ def progress_class(callback: Callable[[float], None] | None) -> type[SilentProgr
     class CallbackProgress(SilentProgress):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
+            self._last_percent = -1
             self._emit()
 
         def update(self, amount: int = 1) -> None:
@@ -58,6 +59,10 @@ def progress_class(callback: Callable[[float], None] | None) -> type[SilentProgr
 
         def _emit(self) -> None:
             if self.total:
-                report(min(1.0, self.n / self.total))
+                value = min(1.0, self.n / self.total)
+                percent = round(value * 100)
+                if percent != self._last_percent:
+                    self._last_percent = percent
+                    report(value)
 
     return CallbackProgress

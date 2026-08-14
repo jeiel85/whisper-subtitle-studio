@@ -9,7 +9,7 @@ from typing import Any, cast
 @dataclass
 class Settings:
     schema_version: int = 1
-    transcription: dict[str, object] = field(default_factory=lambda: {"model": "small", "language": "auto", "device": "auto", "vad": True, "word_timestamps": True})
+    transcription: dict[str, object] = field(default_factory=lambda: {"model": "base", "language": "auto", "device": "auto", "vad": True, "word_timestamps": True})
     subtitle: dict[str, object] = field(default_factory=lambda: {"formats": ["srt"], "overwrite_policy": "rename"})
     translation: dict[str, object] = field(default_factory=lambda: {
         "enabled": False, "target_language": "ko", "output_suffix": "kr",

@@ -379,7 +379,7 @@ def run_gui() -> int:
             layout.addWidget(hint)
             grid = QGridLayout()
             grid.setVerticalSpacing(10)
-            self.model = self._combo(["균형 — small", "빠름 — base", "고품질 — medium", "최고품질 — large-v3"], 0)
+            self.model = self._combo(["균형 — small", "빠름 — base", "고품질 — medium", "최고품질 — large-v3"], 1)
             self.language = self._combo(["언어 자동 감지", "한국어", "영어", "일본어", "중국어"], 0)
             self.device = self._combo(["자동", "CPU", "NVIDIA GPU"], 0)
             self.output = self._combo(["원본 파일 폴더", "사용자 지정 폴더"], 0)
