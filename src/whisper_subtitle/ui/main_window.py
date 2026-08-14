@@ -1039,7 +1039,11 @@ def run_gui() -> int:
 
         def _finished(self, item: QTreeWidgetItem, source: str, language: str) -> None:
             item.setText(2, f"완료 ({language})")
+            self._activity_started.pop(id(item), None)
             self._set_progress(item, 100)
+            widget = self.queue.itemWidget(item, 3)
+            if isinstance(widget, QProgressBar):
+                widget.setFormat("완료 · 100%")
             from whisper_subtitle.jobs.state import JobState
 
             if (job := self._job_by_item.get(id(item))) is not None:
