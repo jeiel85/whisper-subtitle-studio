@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from whisper_subtitle.domain.models import AudioStream, MediaInfo, VideoStream
+from whisper_subtitle.util.process import hidden_window_kwargs
 
 
 class MediaProbeError(RuntimeError):
@@ -20,7 +21,7 @@ class MediaProbe:
         if not path.is_file():
             raise MediaProbeError(f"media file does not exist: {path}")
         command = [self.executable, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)]
-        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+        completed = subprocess.run(command, capture_output=True, text=True, check=False, **hidden_window_kwargs())
         if completed.returncode:
             raise MediaProbeError(completed.stderr.strip() or "ffprobe failed")
         try:
@@ -40,4 +41,3 @@ class MediaProbe:
                     stream.get("width"), stream.get("height"), stream.get("r_frame_rate")))
         duration = float(payload.get("format", {}).get("duration", 0) or 0)
         return MediaInfo(path, round(duration * 1000), payload.get("format", {}).get("format_name", "unknown"), audio, video)
-

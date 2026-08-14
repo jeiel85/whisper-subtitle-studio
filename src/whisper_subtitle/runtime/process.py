@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from whisper_subtitle.util.process import hidden_window_kwargs
+
 
 class LocalRuntimeError(RuntimeError):
     pass
@@ -24,7 +26,7 @@ class LocalLlamaServer:
             raise LocalRuntimeError("llama-server executable or model is missing")
         self.process = subprocess.Popen([str(self.executable), "--model", str(self.model), "--host", "127.0.0.1",
                                          "--port", str(self.port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                        text=True)
+                                        text=True, **hidden_window_kwargs())
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.process.poll() is not None:

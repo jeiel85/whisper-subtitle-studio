@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from whisper_subtitle.domain.models import AudioStream
+from whisper_subtitle.util.process import hidden_window_kwargs
 
 
 class AudioExtractionError(RuntimeError):
@@ -39,7 +40,7 @@ def extract_pcm(
         assert end_ms is not None
         command.extend(("-ss", f"{start_ms / 1000:.3f}", "-to", f"{end_ms / 1000:.3f}"))
     command.extend(("-i", str(source), "-map", f"0:{stream.index}", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(destination)))
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    completed = subprocess.run(command, capture_output=True, text=True, check=False, **hidden_window_kwargs())
     if completed.returncode or not destination.is_file() or destination.stat().st_size == 0:
         raise AudioExtractionError(completed.stderr.strip() or "FFmpeg audio extraction failed")
     return destination
