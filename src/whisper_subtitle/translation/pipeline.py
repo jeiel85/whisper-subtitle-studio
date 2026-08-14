@@ -22,29 +22,43 @@ class TranslationChunk:
     context_after: list[SubtitleSegment]
 
 
+@dataclass(frozen=True)
+class QaIssue:
+    segment_id: int | None
+    message: str
+
+
 class TranslationQA:
-    def validate(self, source: list[SubtitleSegment], translated: list[SubtitleSegment], glossary: Sequence[GlossaryEntry] = ()) -> list[str]:
-        errors: list[str] = []
+    def validate_issues(
+        self,
+        source: list[SubtitleSegment],
+        translated: list[SubtitleSegment],
+        glossary: Sequence[GlossaryEntry] = (),
+    ) -> list[QaIssue]:
+        issues: list[QaIssue] = []
         if len(source) != len(translated) or [s.id for s in source] != [s.id for s in translated]:
-            errors.append("segment IDs/count changed")
+            issues.append(QaIssue(None, "segment IDs/count changed"))
         for original, result in zip(source, translated):
             if not (result.translated_text or "").strip():
-                errors.append(f"segment {original.id} is empty")
+                issues.append(QaIssue(original.id, f"segment {original.id} is empty"))
             protected_tokens = re.findall(
                 r"https?://\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|`[^`]+`|\b\d+(?:[.,]\d+)?\b",
                 original.source_text,
             )
             for token in protected_tokens:
                 if token not in (result.translated_text or ""):
-                    errors.append(f"segment {original.id} lost protected token {token}")
+                    issues.append(QaIssue(original.id, f"segment {original.id} lost protected token {token}"))
             source_compact = re.sub(r"\s+", " ", original.source_text).strip().casefold()
             translated_compact = re.sub(r"\s+", " ", result.translated_text or "").strip().casefold()
             if len(source_compact) >= 12 and source_compact == translated_compact:
-                errors.append(f"segment {original.id} appears untranslated")
+                issues.append(QaIssue(original.id, f"segment {original.id} appears untranslated"))
             for entry in glossary:
                 if _contains(original.source_text, entry.source_term, entry.case_sensitive) and entry.target_term not in (result.translated_text or ""):
-                    errors.append(f"segment {original.id} violates glossary: {entry.source_term}")
-        return errors
+                    issues.append(QaIssue(original.id, f"segment {original.id} violates glossary: {entry.source_term}"))
+        return issues
+
+    def validate(self, source: list[SubtitleSegment], translated: list[SubtitleSegment], glossary: Sequence[GlossaryEntry] = ()) -> list[str]:
+        return [issue.message for issue in self.validate_issues(source, translated, glossary)]
 
     def score(self, source: list[SubtitleSegment], translated: list[SubtitleSegment], glossary: Sequence[GlossaryEntry] = ()) -> tuple[int, list[str]]:
         errors = self.validate(source, translated, glossary)

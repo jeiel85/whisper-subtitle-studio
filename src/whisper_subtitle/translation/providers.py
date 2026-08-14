@@ -24,6 +24,30 @@ class TranslationProvider(Protocol):
     async def translate(self, request: TranslationRequest) -> dict[int, str]: ...
 
 
+def _extract_json(content: str) -> Any:
+    """Parse provider message content as JSON, tolerating markdown fences and prose."""
+    text = (content or "").strip()
+    if not text:
+        raise TranslationProviderError("translation provider returned an empty response")
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        start, end = text.find("{"), text.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                return json.loads(text[start : end + 1])
+            except json.JSONDecodeError:
+                pass
+        raise TranslationProviderError(f"translation provider response invalid: {exc}") from exc
+
+
 def validate_translations(payload: Any, request: TranslationRequest) -> dict[int, str]:
     """Validate a provider response while tolerating a meaningless singleton ID.
 
@@ -55,6 +79,34 @@ def validate_translations(payload: Any, request: TranslationRequest) -> dict[int
     return result
 
 
+_LOCAL_JSON_SCHEMA: dict[str, object] = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "translation",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "translation": {"type": "string"},
+                        },
+                        "required": ["id", "translation"],
+                        "additionalProperties": False,
+                    },
+                }
+            },
+            "required": ["segments"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
 class OpenAICompatibleTranslator:
     """Opt-in text-only provider. The endpoint must return schema-constrained JSON."""
 
@@ -65,6 +117,8 @@ class OpenAICompatibleTranslator:
         model: str,
         timeout: float = 90.0,
         attempts: int = 3,
+        response_format: dict[str, object] | None = None,
+        request_extra: dict[str, object] | None = None,
     ) -> None:
         if attempts < 1:
             raise TranslationProviderError("translation attempts must be positive")
@@ -73,6 +127,8 @@ class OpenAICompatibleTranslator:
         self.model = model
         self.timeout = timeout
         self.attempts = attempts
+        self.response_format: dict[str, object] = response_format or {"type": "json_object"}
+        self.request_extra = request_extra or {}
 
     async def translate(self, request: TranslationRequest) -> dict[int, str]:
         prompt = json.dumps(
@@ -94,18 +150,27 @@ class OpenAICompatibleTranslator:
                 {
                     "model": self.model,
                     "temperature": 0,
-                    "response_format": {"type": "json_object"},
+                    "stream": False,
+                    "response_format": self.response_format,
+                    **self.request_extra,
                     "messages": [
                         {"role": "system", "content": system},
                         {"role": "user", "content": prompt},
                     ],
                 }
             )
-            content: str = response.json()["choices"][0]["message"]["content"]
-            payload: Any = json.loads(content)
-            return validate_translations(payload, request)
-        except (httpx.HTTPError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-            raise TranslationProviderError(f"translation provider response invalid: {exc}") from exc
+        except httpx.HTTPError as exc:
+            raise TranslationProviderError(f"translation provider request failed: {exc}") from exc
+        try:
+            body: Any = response.json()
+        except ValueError as exc:
+            raise TranslationProviderError(f"translation provider returned a non-JSON body: {exc}") from exc
+        try:
+            content = body["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise TranslationProviderError("translation provider response is missing message content") from exc
+        payload = _extract_json(content)
+        return validate_translations(payload, request)
 
     async def _post_with_retry(self, payload: dict[str, object]) -> httpx.Response:
         last_error: httpx.HTTPError | None = None
@@ -142,12 +207,20 @@ class OpenAICompatibleTranslator:
 
 
 class LocalLlamaTranslator(OpenAICompatibleTranslator):
-    """llama-server's OpenAI-compatible loopback endpoint."""
+    """llama-server's OpenAI-compatible loopback endpoint.
+
+    Qwen3 models think by default; thinking is disabled both at server launch
+    (``--reasoning off``) and in the request so the schema-constrained answer is
+    returned as ``content`` instead of an empty message.
+    """
 
     def __init__(self, port: int, model: str = "local-model", timeout: float = 180.0) -> None:
         if not 1 <= port <= 65535:
             raise TranslationProviderError("invalid llama-server port")
-        super().__init__(f"http://127.0.0.1:{port}/v1", "local-runtime", model, timeout)
+        super().__init__(
+            f"http://127.0.0.1:{port}/v1", "local-runtime", model, timeout,
+            response_format=_LOCAL_JSON_SCHEMA, request_extra={"enable_thinking": False},
+        )
 
 
 class CustomHttpTranslator:

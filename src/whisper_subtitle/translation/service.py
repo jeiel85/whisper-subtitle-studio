@@ -21,6 +21,7 @@ from whisper_subtitle.translation.providers import (
 class TranslationService:
     def __init__(self, provider: TranslationProvider, database: Database) -> None:
         self.provider, self.database = provider, database
+        self.last_qa_issues: list[str] = []
 
     async def translate(
         self,
@@ -54,8 +55,11 @@ class TranslationService:
         report("용어집 적용 및 번역 결과 정리 중", 0.72)
         translated = attach_translations(segments, translations, glossary)
         qa = TranslationQA()
-        report("검토가 필요한 자막 구간 분석 중", 0.78)
-        reviewer_ids = select_for_review(segments, translated)
+        report("번역 품질 1차 검증 중", 0.78)
+        reviewer_ids = set(select_for_review(segments, translated))
+        reviewer_ids.update(
+            issue.segment_id for issue in qa.validate_issues(segments, translated, glossary) if issue.segment_id is not None
+        )
         if review and reviewer_ids:
             candidates = [segment for segment in segments if segment.id in reviewer_ids]
             review_chunks = build_chunks(candidates)
@@ -69,10 +73,9 @@ class TranslationService:
                 translations.update(await self._translate_with_recovery(request, report))
                 report(f"번역 품질 재검토 중 ({index}/{len(review_chunks)} 묶음)", 0.8 + 0.1 * index / max(1, len(review_chunks)))
             translated = attach_translations(segments, translations, glossary)
-        report("번역 품질 검증 중", 0.92)
-        errors = qa.validate(segments, translated, glossary)
-        if errors:
-            raise ValueError("translation QA failed: " + "; ".join(errors))
+        report("번역 품질 최종 검증 중", 0.92)
+        remaining = qa.validate_issues(segments, translated, glossary)
+        self.last_qa_issues = [issue.message for issue in remaining]
         report("번역 캐시 저장 중", 0.96)
         for source, translated_segment in zip(segments, translated):
             self.database.remember_translation(
@@ -80,7 +83,7 @@ class TranslationService:
                 target_language,
                 source.source_text,
                 translated_segment.translated_text or "",
-                approved=False,
+                approved=not remaining,
             )
         report("번역 결과 저장 준비 완료", 1.0)
         return translated

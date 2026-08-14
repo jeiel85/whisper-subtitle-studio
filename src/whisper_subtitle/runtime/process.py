@@ -80,6 +80,8 @@ class LocalLlamaServer:
                 str(self.port),
                 "--ctx-size",
                 str(self.context_size),
+                "--reasoning",
+                "off",
             ],
             stdout=self._log_stream,
             stderr=subprocess.STDOUT,
