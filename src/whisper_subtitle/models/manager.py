@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from whisper_subtitle.models.catalog import CatalogError, load_catalog
-from whisper_subtitle.util.progress import SilentProgress
+from whisper_subtitle.util.progress import progress_class
 
 
 class ModelInstallError(RuntimeError):
@@ -22,7 +22,7 @@ class WhisperModelManager:
         self.cache_root, self.catalog_path = cache_root, catalog_path
         self._downloader = downloader
 
-    def ensure(self, model_id: str) -> Path:
+    def ensure(self, model_id: str, progress_callback: Callable[[float], None] | None = None) -> Path:
         try:
             entry = next(item for item in load_catalog(self.catalog_path) if item["id"] == model_id)
         except StopIteration as exc:
@@ -34,6 +34,7 @@ class WhisperModelManager:
             path = downloader(
                 repo_id=str(entry["repo"]), revision=str(entry["revision"]),
                 cache_dir=str(self.cache_root), allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.txt"],
+                progress_callback=progress_callback,
             )
         except Exception as exc:
             raise ModelInstallError(f"Whisper model download failed: {exc}") from exc
@@ -46,4 +47,5 @@ class WhisperModelManager:
     def _hub_download(**kwargs: Any) -> str:
         from huggingface_hub import snapshot_download
 
-        return str(snapshot_download(**kwargs, tqdm_class=SilentProgress))
+        callback = kwargs.pop("progress_callback", None)
+        return str(snapshot_download(**kwargs, tqdm_class=progress_class(callback)))

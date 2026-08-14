@@ -4,6 +4,7 @@ import json
 import shutil
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from whisper_subtitle.application.paths import AppPaths
@@ -45,21 +46,24 @@ class SubtitleApplication:
         )
         self.transcriber = FasterWhisperEngine()
 
-    def prepare_media_runtime(self) -> Path:
+    def prepare_media_runtime(self, progress_callback: Callable[[float], None] | None = None) -> Path:
         """Install the verified, private FFmpeg runtime and return its bin directory."""
-        installed = self.runtime.install_zip(self._runtime_specs["ffmpeg"])
+        installed = self.runtime.install_zip(self._runtime_specs["ffmpeg"], progress_callback)
         ffprobe = self.runtime.find_required_file(installed, "ffprobe.exe")
         self.probe = MediaProbe(str(ffprobe))
         return ffprobe.parent
 
-    def prepare_llama_runtime(self) -> Path:
-        installed = self.runtime.install_zip(self._runtime_specs["llama_server"])
+    def prepare_llama_runtime(self, progress_callback: Callable[[float], None] | None = None) -> Path:
+        installed = self.runtime.install_zip(self._runtime_specs["llama_server"], progress_callback)
         return self.runtime.find_required_file(installed, "llama-server.exe")
 
-    def prepare_transcription_assets(self, model_id: str) -> Path:
+    def prepare_transcription_assets(self, model_id: str, progress_callback: Callable[[str, float], None] | None = None) -> Path:
         """Install the media runtime and selected Whisper model before the first job."""
-        self.prepare_media_runtime()
-        return self.models.ensure(model_id)
+        if progress_callback is None:
+            self.prepare_media_runtime()
+            return self.models.ensure(model_id)
+        self.prepare_media_runtime(lambda value: progress_callback("FFmpeg 다운로드", value))
+        return self.models.ensure(model_id, lambda value: progress_callback(f"Whisper {model_id} 다운로드", value))
 
     def transcribe(self, source: Path, output_dir: Path, options: TranscriptionOptions,
                    formats: tuple[str, ...] = ("srt",), collision_policy: str = "rename") -> list[Path]:

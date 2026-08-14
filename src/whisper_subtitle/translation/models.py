@@ -5,7 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from whisper_subtitle.util.progress import SilentProgress
+from whisper_subtitle.util.progress import progress_class
 
 
 class TranslationModelError(RuntimeError):
@@ -18,7 +18,7 @@ class TranslationModelManager:
     def __init__(self, root: Path, catalog_path: Path, downloader: Callable[..., str] | None = None) -> None:
         self.root, self.catalog_path, self._downloader = root, catalog_path, downloader
 
-    def ensure(self, model_id: str) -> Path:
+    def ensure(self, model_id: str, progress_callback: Callable[[float], None] | None = None) -> Path:
         entries = json.loads(self.catalog_path.read_text(encoding="utf-8"))
         try:
             entry = next(item for item in entries if item["id"] == model_id)
@@ -30,7 +30,7 @@ class TranslationModelManager:
             downloader = self._downloader or self._hub_download
             downloaded = downloader(
                 repo_id=str(entry["repo"]), filename=str(entry["filename"]),
-                revision=str(entry["revision"]), cache_dir=str(self.root),
+                revision=str(entry["revision"]), cache_dir=str(self.root), progress_callback=progress_callback,
             )
         except Exception as exc:
             raise TranslationModelError(f"translation model download failed: {exc}") from exc
@@ -43,4 +43,5 @@ class TranslationModelManager:
     def _hub_download(**kwargs: Any) -> str:
         from huggingface_hub import hf_hub_download
 
-        return str(hf_hub_download(**kwargs, tqdm_class=SilentProgress))
+        callback = kwargs.pop("progress_callback", None)
+        return str(hf_hub_download(**kwargs, tqdm_class=progress_class(callback)))

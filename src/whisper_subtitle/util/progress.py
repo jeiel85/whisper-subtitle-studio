@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Self
 
 
@@ -38,3 +39,25 @@ class SilentProgress:
 
     def refresh(self, *_args: Any, **_kwargs: Any) -> None:
         pass
+
+
+def progress_class(callback: Callable[[float], None] | None) -> type[SilentProgress]:
+    """Create a tqdm-compatible reporter without requiring a console stream."""
+    if callback is None:
+        return SilentProgress
+    report = callback
+
+    class CallbackProgress(SilentProgress):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self._emit()
+
+        def update(self, amount: int = 1) -> None:
+            super().update(amount)
+            self._emit()
+
+        def _emit(self) -> None:
+            if self.total:
+                report(min(1.0, self.n / self.total))
+
+    return CallbackProgress

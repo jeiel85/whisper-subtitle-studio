@@ -4,6 +4,7 @@ import json
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,7 +28,7 @@ class RuntimeManager:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def install_zip(self, spec: RuntimeSpec) -> Path:
+    def install_zip(self, spec: RuntimeSpec, progress_callback: Callable[[float], None] | None = None) -> Path:
         self.root.mkdir(parents=True, exist_ok=True)
         if not spec.url or not spec.sha256 or not spec.version:
             raise RuntimeInstallError(f"{spec.name} catalog is not pinned")
@@ -37,7 +38,7 @@ class RuntimeManager:
         temporary = Path(tempfile.mkdtemp(prefix=f"{spec.name}-", dir=self.root))
         try:
             archive = temporary / "runtime.zip"
-            download_verified(spec.url, archive, spec.sha256)
+            download_verified(spec.url, archive, spec.sha256, progress_callback=progress_callback)
             with zipfile.ZipFile(archive) as zipped:
                 if any(member.filename.startswith(("/", "\\")) or ".." in Path(member.filename).parts for member in zipped.infolist()):
                     raise RuntimeInstallError("archive contains unsafe paths")

@@ -4,6 +4,7 @@ import hashlib
 import shutil
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -20,7 +21,10 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download_verified(url: str, destination: Path, expected_sha256: str, min_size: int = 1, attempts: int = 3) -> None:
+def download_verified(
+    url: str, destination: Path, expected_sha256: str, min_size: int = 1, attempts: int = 3,
+    progress_callback: Callable[[float], None] | None = None,
+) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Keep the staging file on the destination volume so the final replace is atomic on Windows.
     temporary_dir = Path(tempfile.mkdtemp(prefix=".whisper-subtitle-download-", dir=destination.parent))
@@ -30,7 +34,14 @@ def download_verified(url: str, destination: Path, expected_sha256: str, min_siz
             try:
                 request = Request(url, headers={"User-Agent": "WhisperSubtitleStudio/0.1"})
                 with urlopen(request, timeout=60) as response, temporary.open("wb") as output:
-                    shutil.copyfileobj(response, output)
+                    headers = getattr(response, "headers", None)
+                    total = int(headers.get("Content-Length", 0)) if headers else 0
+                    received = 0
+                    while chunk := response.read(1024 * 1024):
+                        output.write(chunk)
+                        received += len(chunk)
+                        if progress_callback and total:
+                            progress_callback(min(1.0, received / total))
                 break
             except Exception:
                 temporary.unlink(missing_ok=True)

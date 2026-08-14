@@ -35,6 +35,7 @@ def run_gui() -> int:
             QLineEdit,
             QMainWindow,
             QMessageBox,
+            QProgressBar,
             QPushButton,
             QSplitter,
             QStatusBar,
@@ -136,18 +137,31 @@ def run_gui() -> int:
             except OSError as exc:
                 self.failed.emit(str(exc))
 
-    class InitialPreparationWorker(QThread):
+    class PreparationWorker(QThread):
         completed = Signal(str)
         failed = Signal(str)
+        progress = Signal(str, int)
 
-        def __init__(self, paths, model_id: str) -> None:  # type: ignore[no-untyped-def]
+        def __init__(self, paths, target: str, model_id: str = "base") -> None:  # type: ignore[no-untyped-def]
             super().__init__()
-            self.paths, self.model_id = paths, model_id
+            self.paths, self.target, self.model_id = paths, target, model_id
 
         def run(self) -> None:
             try:
-                SubtitleApplication(self.paths).prepare_transcription_assets(self.model_id)
-                self.completed.emit(self.model_id)
+                application = SubtitleApplication(self.paths)
+                report = lambda label, value: self.progress.emit(label, round(value * 100))
+                if self.target == "startup":
+                    application.prepare_transcription_assets(self.model_id, report)
+                elif self.target == "whisper":
+                    application.models.ensure(self.model_id, lambda value: report(f"Whisper {self.model_id} 다운로드", value))
+                elif self.target == "ffmpeg":
+                    application.prepare_media_runtime(lambda value: report("FFmpeg 다운로드", value))
+                elif self.target == "translation":
+                    application.prepare_llama_runtime(lambda value: report("llama.cpp 다운로드", value))
+                    application.translation_models.ensure("qwen3-0.6b-q8", lambda value: report("번역 모델 다운로드", value))
+                else:
+                    raise ValueError(f"unknown preparation target: {self.target}")
+                self.completed.emit(self.target)
             except (OSError, RuntimeError, ValueError) as exc:
                 self.failed.emit(str(exc))
 
@@ -183,20 +197,20 @@ def run_gui() -> int:
         def _start_initial_preparation(self) -> None:
             if bool(self._settings.startup.get("transcription_assets_ready", False)):
                 return
-            model_id = ["small", "base", "medium", "large-v3"][self.model.currentIndex()]
-            worker = InitialPreparationWorker(self._paths, model_id)
+            model_id = "base"
+            worker = PreparationWorker(self._paths, "startup", model_id)
             self._initial_preparation_pending = True
             self._workers.append(worker)
             self.runtime_badge.setText("● 첫 실행 준비 중")
             self.start.setEnabled(False)
             self.statusBar().showMessage(f"첫 실행 준비 중: FFmpeg 및 Whisper {model_id} 모델을 다운로드합니다.")
 
-            def completed(prepared_model: str) -> None:
+            def completed(_target: str) -> None:
                 self._initial_preparation_pending = False
                 self._settings.startup["transcription_assets_ready"] = True
                 self._settings.save(self._paths.settings_file)
                 self._refresh_runtime_status()
-                self.statusBar().showMessage(f"첫 실행 준비 완료: Whisper {prepared_model} 모델을 사용할 수 있습니다.")
+                self.statusBar().showMessage(f"첫 실행 준비 완료: Whisper {model_id} 모델을 사용할 수 있습니다.")
 
             def failed(message: str) -> None:
                 self._initial_preparation_pending = False
@@ -208,8 +222,12 @@ def run_gui() -> int:
                 if worker in self._workers:
                     self._workers.remove(worker)
 
+            def progress(label: str, percent: int) -> None:
+                self.statusBar().showMessage(f"첫 실행 준비 중: {label} ({percent}%)")
+
             worker.completed.connect(completed)
             worker.failed.connect(failed)
+            worker.progress.connect(progress)
             worker.finished.connect(released)
             worker.start()
 
@@ -314,13 +332,15 @@ def run_gui() -> int:
             self.drop_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(self.drop_label)
             self.queue = QTreeWidget()
-            self.queue.setHeaderLabels(["파일", "길이", "상태"])
+            self.queue.setHeaderLabels(["파일", "길이", "상태", "진행률"])
             self.queue.setAlternatingRowColors(True)
             self.queue.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             self.queue.setColumnWidth(0, 420)
             self.queue.setColumnWidth(1, 100)
+            self.queue.setColumnWidth(2, 160)
+            self.queue.setColumnWidth(3, 150)
             layout.addWidget(self.queue, 1)
-            actions = QHBoxLayout()
+            actions = QGridLayout()
             remove = QPushButton("선택 제거")
             remove.clicked.connect(self._remove_selected)
             select_audio = QPushButton("오디오 트랙 선택")
@@ -340,16 +360,12 @@ def run_gui() -> int:
             self.start = QPushButton("자막 생성 시작")
             self.start.setObjectName("primary")
             self.start.clicked.connect(self._start_jobs)
-            actions.addWidget(remove)
-            actions.addWidget(select_audio)
-            actions.addWidget(up)
-            actions.addWidget(down)
-            actions.addWidget(self.pause)
-            actions.addWidget(self.cancel)
-            actions.addWidget(stop_all)
-            actions.addWidget(self.retry)
-            actions.addStretch()
-            actions.addWidget(self.start)
+            for column, button in enumerate((remove, select_audio, up, down, self.pause)):
+                actions.addWidget(button, 0, column)
+            for column, button in enumerate((self.cancel, stop_all, self.retry)):
+                actions.addWidget(button, 1, column)
+            actions.setColumnStretch(3, 1)
+            actions.addWidget(self.start, 1, 4)
             layout.addLayout(actions)
             return panel
 
@@ -585,7 +601,7 @@ def run_gui() -> int:
             form.addRow("데이터 폴더", QLabel(str(self._paths.root)))
             layout.addLayout(form)
             actions = QHBoxLayout()
-            model_choice = self._combo(["tiny", "base", "small", "medium", "large-v3"], 2)
+            model_choice = self._combo(["tiny", "base", "small", "medium", "large-v3"], 1)
             install_whisper = QPushButton("Whisper 모델 준비")
             delete_whisper = QPushButton("선택 모델 삭제")
             install_ffmpeg = QPushButton("FFmpeg 준비")
@@ -609,17 +625,43 @@ def run_gui() -> int:
                 translation_root = application.paths.root / "models" / "translation"
                 translation_status.setText("준비됨" if any(translation_root.rglob("*.gguf")) else "설치 필요")
 
-            def perform(label: str, action) -> None:  # type: ignore[no-untyped-def]
-                try:
-                    dialog.setEnabled(False)
-                    self.statusBar().showMessage(f"{label} 중…")
-                    action()
+            progress_bar = QProgressBar()
+            progress_bar.setRange(0, 100)
+            progress_bar.setValue(0)
+            progress_bar.setVisible(False)
+            layout.addWidget(progress_bar)
+
+            def perform(label: str, target: str) -> None:
+                worker = PreparationWorker(self._paths, target, model_choice.currentText())
+                self._workers.append(worker)
+                dialog.setEnabled(False)
+                progress_bar.setVisible(True)
+                progress_bar.setValue(0)
+                self.statusBar().showMessage(f"{label} 준비 중…")
+
+                def report(stage: str, percent: int) -> None:
+                    progress_bar.setValue(percent)
+                    progress_bar.setFormat(f"{stage} {percent}%")
+                    self.statusBar().showMessage(f"{stage} ({percent}%)")
+
+                def completed(_completed_target: str) -> None:
                     refresh()
                     self.statusBar().showMessage(f"{label} 완료")
-                except RuntimeError as exc:
-                    QMessageBox.warning(dialog, f"{label} 실패", str(exc))
-                finally:
+
+                def failed(message: str) -> None:
+                    QMessageBox.warning(dialog, f"{label} 실패", message)
+
+                def released() -> None:
+                    if worker in self._workers:
+                        self._workers.remove(worker)
                     dialog.setEnabled(True)
+                    progress_bar.setVisible(False)
+
+                worker.progress.connect(report)
+                worker.completed.connect(completed)
+                worker.failed.connect(failed)
+                worker.finished.connect(released)
+                worker.start()
 
             def delete_selected_model() -> None:
                 model_id = model_choice.currentText()
@@ -643,10 +685,10 @@ def run_gui() -> int:
                 except OSError as exc:
                     QMessageBox.warning(dialog, "모델 삭제 실패", str(exc))
 
-            install_whisper.clicked.connect(lambda: perform("Whisper 모델 준비", lambda: application.models.ensure(model_choice.currentText())))
+            install_whisper.clicked.connect(lambda: perform("Whisper 모델", "whisper"))
             delete_whisper.clicked.connect(delete_selected_model)
-            install_ffmpeg.clicked.connect(lambda: perform("FFmpeg 준비", application.prepare_media_runtime))
-            install_local.clicked.connect(lambda: perform("로컬 번역 준비", lambda: (application.prepare_llama_runtime(), application.translation_models.ensure("qwen3-0.6b-q8"))))
+            install_ffmpeg.clicked.connect(lambda: perform("FFmpeg", "ffmpeg"))
+            install_local.clicked.connect(lambda: perform("로컬 번역", "translation"))
             refresh()
             dialog.exec()
 
@@ -760,10 +802,15 @@ def run_gui() -> int:
                     continue
                 if str(path) in existing:
                     continue
-                item = QTreeWidgetItem([path.name, "확인 전", "대기 중"])
+                item = QTreeWidgetItem([path.name, "확인 전", "대기 중", "0%"])
                 item.setData(0, Qt.ItemDataRole.UserRole, str(path))
                 item.setToolTip(0, str(path))
                 self.queue.addTopLevelItem(item)
+                bar = QProgressBar()
+                bar.setRange(0, 100)
+                bar.setValue(0)
+                bar.setTextVisible(True)
+                self.queue.setItemWidget(item, 3, bar)
                 try:
                     self._job_by_item[id(item)] = self._jobs.add(str(path))
                 except ValueError:
@@ -916,7 +963,8 @@ def run_gui() -> int:
                 if "대기 중" not in item.text(2):
                     continue
                 source = Path(str(item.data(0, Qt.ItemDataRole.UserRole)))
-                item.setText(2, "처리 중")
+                item.setText(2, "준비 중")
+                self._set_progress(item, 0)
                 from whisper_subtitle.jobs.state import JobState
 
                 job = self._job_by_item.get(id(item))
@@ -957,6 +1005,7 @@ def run_gui() -> int:
 
         def _finished(self, item: QTreeWidgetItem, source: str, language: str) -> None:
             item.setText(2, f"완료 ({language})")
+            self._set_progress(item, 100)
             from whisper_subtitle.jobs.state import JobState
 
             if (job := self._job_by_item.get(id(item))) is not None:
@@ -983,10 +1032,18 @@ def run_gui() -> int:
             self._enable_start_if_ready()
 
         def _progress(self, item: QTreeWidgetItem, source: str, percent: int) -> None:
-            if item.text(2) == "처리 중":
+            if item.text(2) in ("준비 중", "처리 중") or item.text(2).startswith("처리 중"):
                 item.setText(2, f"처리 중 ({percent}%)")
+            self._set_progress(item, percent)
             if (job := self._job_by_item.get(id(item))) is not None:
                 self._jobs.update_checkpoint(job, percent / 100, stage="transcription")
+
+        def _set_progress(self, item: QTreeWidgetItem, percent: int) -> None:
+            value = max(0, min(100, percent))
+            item.setText(3, f"{value}%")
+            widget = self.queue.itemWidget(item, 3)
+            if isinstance(widget, QProgressBar):
+                widget.setValue(value)
 
         def _release_worker(self, item: QTreeWidgetItem, worker: TranscriptionWorker) -> None:
             if worker in self._workers:
