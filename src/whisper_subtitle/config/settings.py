@@ -24,7 +24,7 @@ class Settings:
     def load(cls, path: Path) -> Settings:
         if not path.exists():
             return cls()
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
         data = cls._migrate(data)
         return cls(
             schema_version=int(cast(Any, data["schema_version"])),

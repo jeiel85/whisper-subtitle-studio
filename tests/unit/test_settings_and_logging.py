@@ -27,6 +27,12 @@ def test_settings_defaults_first_run_asset_preparation_to_pending(tmp_path: Path
     assert Settings.load(path).startup["transcription_assets_ready"] is False
 
 
+def test_settings_accepts_utf8_bom_from_external_editor(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_bytes(b"\xef\xbb\xbf{\"schema_version\": 1, \"translation\": {}}")
+    assert Settings.load(path).transcription["model"] == "small"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only by product policy")
 def test_settings_protects_translation_api_key(tmp_path: Path) -> None:
     settings = Settings()
