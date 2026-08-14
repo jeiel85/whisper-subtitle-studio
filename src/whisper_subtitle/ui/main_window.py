@@ -105,16 +105,19 @@ def run_gui() -> int:
 
                     current_project = project_path(self.source, self.output_dir)
                     if provider_kind == "local":
+                        self.stage.emit(str(self.source), "로컬 번역 엔진 준비 중")
                         server = LocalLlamaServer(
                             application.prepare_llama_runtime(), application.translation_models.ensure(model),
                             LocalLlamaServer.available_port(),
                         )
                         try:
                             server.start()
+                            self.stage.emit(str(self.source), "한국어 번역 중")
                             asyncio.run(application.translate_project(current_project, LocalLlamaTranslator(server.port, model)))
                         finally:
                             server.stop()
                     else:
+                        self.stage.emit(str(self.source), "한국어 번역 중")
                         asyncio.run(application.translate_project(
                             current_project, OpenAICompatibleTranslator(base_url, api_key, model)
                         ))
@@ -1053,6 +1056,10 @@ def run_gui() -> int:
 
         def _stage(self, item: QTreeWidgetItem, source: str, stage: str) -> None:
             item.setText(2, stage)
+            widget = self.queue.itemWidget(item, 3)
+            if isinstance(widget, QProgressBar):
+                widget.setRange(0, 0)
+                widget.setFormat("처리 중")
             self.statusBar().showMessage(f"{Path(source).name}: {stage}")
 
         def _set_progress(self, item: QTreeWidgetItem, percent: int) -> None:
@@ -1060,6 +1067,8 @@ def run_gui() -> int:
             item.setText(3, "")
             widget = self.queue.itemWidget(item, 3)
             if isinstance(widget, QProgressBar):
+                widget.setRange(0, 100)
+                widget.setFormat("%p%")
                 widget.setValue(value)
 
         def _release_worker(self, item: QTreeWidgetItem, worker: TranscriptionWorker) -> None:

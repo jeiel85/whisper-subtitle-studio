@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ctypes
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -56,6 +58,8 @@ class FasterWhisperEngine(TranscriptionEngine):
         except ImportError as exc:
             raise TranscriptionError("faster-whisper is not installed; install the [stt] extra") from exc
         requested_device = "cuda" if options.device in ("auto", "cuda", "gpu") else "cpu"
+        if requested_device == "cuda" and not self._cuda_runtime_available():
+            requested_device = "cpu"
         candidates = [requested_device] if requested_device == "cpu" else ["cuda", "cpu"]
         model_error: Exception | None = None
         for device in candidates:
@@ -101,6 +105,17 @@ class FasterWhisperEngine(TranscriptionEngine):
             if options.cancel_event and options.cancel_event.is_set():
                 raise TranscriptionCancelled("transcription cancelled by user")
             sleep(0.1)
+
+    @staticmethod
+    def _cuda_runtime_available() -> bool:
+        """Avoid a CUDA inference hang when CTranslate2's required runtime DLL is absent."""
+        if sys.platform != "win32":
+            return True
+        try:
+            ctypes.WinDLL("cublas64_12.dll")
+        except OSError:
+            return False
+        return True
 
 
 class OpenAIWhisperEngine(TranscriptionEngine):
