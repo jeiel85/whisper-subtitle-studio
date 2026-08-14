@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 from pathlib import Path
 from threading import Event
+from time import monotonic
 
 from whisper_subtitle.application.service import SubtitleApplication
 from whisper_subtitle.media.scanner import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, MediaScanner
@@ -181,6 +182,9 @@ def run_gui() -> int:
             super().__init__()
             self._workers: list[QThread] = []
             self._workers_by_item: dict[int, TranscriptionWorker] = {}
+            self._activity_started: dict[int, float] = {}
+            self._progress_by_item: dict[int, int] = {}
+            self._activity_tick = 0
             self._initial_preparation_pending = False
             from whisper_subtitle.application.paths import AppPaths
             from whisper_subtitle.config.settings import Settings
@@ -198,6 +202,10 @@ def run_gui() -> int:
             self.setMinimumSize(1080, 700)
             self.resize(1240, 790)
             self._build_ui()
+            self._activity_timer = QTimer(self)
+            self._activity_timer.setInterval(500)
+            self._activity_timer.timeout.connect(self._refresh_activity_indicators)
+            self._activity_timer.start()
             self._restore_settings()
             self._restore_jobs()
             self._refresh_runtime_status()
@@ -983,6 +991,7 @@ def run_gui() -> int:
                     continue
                 source = Path(str(item.data(0, Qt.ItemDataRole.UserRole)))
                 item.setText(2, "준비 중")
+                self._activity_started[id(item)] = monotonic()
                 self._set_progress(item, 0)
                 from whisper_subtitle.jobs.state import JobState
 
@@ -1067,16 +1076,38 @@ def run_gui() -> int:
 
         def _set_progress(self, item: QTreeWidgetItem, percent: int) -> None:
             value = max(0, min(100, percent))
+            self._progress_by_item[id(item)] = value
             widget = self.queue.itemWidget(item, 3)
             if isinstance(widget, QProgressBar):
                 widget.setRange(0, 100)
                 widget.setValue(value)
-                widget.setFormat(f"{value}%")
+                widget.setFormat(f"{value}% · 진행 중 · 00:00")
+
+        def _refresh_activity_indicators(self) -> None:
+            self._activity_tick = (self._activity_tick + 1) % 4
+            for index in range(self.queue.topLevelItemCount()):
+                item = self.queue.topLevelItem(index)
+                if item is None or id(item) not in self._workers_by_item:
+                    continue
+                started = self._activity_started.get(id(item))
+                widget = self.queue.itemWidget(item, 3)
+                if started is None or not isinstance(widget, QProgressBar):
+                    continue
+                elapsed = int(monotonic() - started)
+                elapsed_label = f"{elapsed // 60:02}:{elapsed % 60:02}"
+                dots = "." * (self._activity_tick + 1)
+                if widget.maximum() == 0:
+                    widget.setFormat(f"처리 중{dots} · {elapsed_label}")
+                    continue
+                value = self._progress_by_item.get(id(item), widget.value())
+                widget.setFormat(f"{value}% · 진행 중{dots} · {elapsed_label}")
 
         def _release_worker(self, item: QTreeWidgetItem, worker: TranscriptionWorker) -> None:
             if worker in self._workers:
                 self._workers.remove(worker)
             self._workers_by_item.pop(id(item), None)
+            self._activity_started.pop(id(item), None)
+            self._progress_by_item.pop(id(item), None)
             formats = [name for selected, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if selected]
             if formats:
                 self._start_next_job(formats)
