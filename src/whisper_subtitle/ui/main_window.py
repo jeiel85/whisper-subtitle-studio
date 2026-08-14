@@ -136,6 +136,21 @@ def run_gui() -> int:
             except OSError as exc:
                 self.failed.emit(str(exc))
 
+    class InitialPreparationWorker(QThread):
+        completed = Signal(str)
+        failed = Signal(str)
+
+        def __init__(self, paths, model_id: str) -> None:  # type: ignore[no-untyped-def]
+            super().__init__()
+            self.paths, self.model_id = paths, model_id
+
+        def run(self) -> None:
+            try:
+                SubtitleApplication(self.paths).prepare_transcription_assets(self.model_id)
+                self.completed.emit(self.model_id)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.failed.emit(str(exc))
+
     class SubtitleWindow(QMainWindow):
         media_extensions = MediaScanner()
 
@@ -143,6 +158,7 @@ def run_gui() -> int:
             super().__init__()
             self._workers: list[QThread] = []
             self._workers_by_item: dict[int, TranscriptionWorker] = {}
+            self._initial_preparation_pending = False
             from whisper_subtitle.application.paths import AppPaths
             from whisper_subtitle.config.settings import Settings
             self._paths = AppPaths.discover()
@@ -162,6 +178,40 @@ def run_gui() -> int:
             self._restore_settings()
             self._restore_jobs()
             self._refresh_runtime_status()
+            self._start_initial_preparation()
+
+        def _start_initial_preparation(self) -> None:
+            if bool(self._settings.startup.get("transcription_assets_ready", False)):
+                return
+            model_id = ["small", "base", "medium", "large-v3"][self.model.currentIndex()]
+            worker = InitialPreparationWorker(self._paths, model_id)
+            self._initial_preparation_pending = True
+            self._workers.append(worker)
+            self.runtime_badge.setText("● 첫 실행 준비 중")
+            self.start.setEnabled(False)
+            self.statusBar().showMessage(f"첫 실행 준비 중: FFmpeg 및 Whisper {model_id} 모델을 다운로드합니다.")
+
+            def completed(prepared_model: str) -> None:
+                self._initial_preparation_pending = False
+                self._settings.startup["transcription_assets_ready"] = True
+                self._settings.save(self._paths.settings_file)
+                self._refresh_runtime_status()
+                self.statusBar().showMessage(f"첫 실행 준비 완료: Whisper {prepared_model} 모델을 사용할 수 있습니다.")
+
+            def failed(message: str) -> None:
+                self._initial_preparation_pending = False
+                self.runtime_badge.setText("● 첫 실행 준비 실패")
+                self.statusBar().showMessage("첫 실행 준비에 실패했습니다. 모델 관리에서 다시 준비할 수 있습니다.")
+                QMessageBox.warning(self, "첫 실행 준비 실패", f"FFmpeg 또는 Whisper 모델을 준비하지 못했습니다.\n\n{message}")
+
+            def released() -> None:
+                if worker in self._workers:
+                    self._workers.remove(worker)
+
+            worker.completed.connect(completed)
+            worker.failed.connect(failed)
+            worker.finished.connect(released)
+            worker.start()
 
         def _build_ui(self) -> None:
             root = QWidget()
@@ -448,6 +498,10 @@ def run_gui() -> int:
             return control
 
         def _refresh_runtime_status(self) -> None:
+            if self._initial_preparation_pending:
+                self.runtime_badge.setText("● 첫 실행 준비 중")
+                self.start.setEnabled(False)
+                return
             available = importlib.util.find_spec("faster_whisper") is not None
             if available:
                 self.runtime_badge.setText("● Whisper 런타임 준비됨")
@@ -943,7 +997,7 @@ def run_gui() -> int:
                 self._start_next_job(formats)
 
         def _enable_start_if_ready(self) -> None:
-            self.start.setEnabled(importlib.util.find_spec("faster_whisper") is not None and any(
+            self.start.setEnabled(not self._initial_preparation_pending and importlib.util.find_spec("faster_whisper") is not None and any(
                 item is not None and item.text(2) == "대기 중"
                 for index in range(self.queue.topLevelItemCount())
                 if (item := self.queue.topLevelItem(index)) is not None

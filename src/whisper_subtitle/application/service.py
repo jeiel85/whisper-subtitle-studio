@@ -56,6 +56,11 @@ class SubtitleApplication:
         installed = self.runtime.install_zip(self._runtime_specs["llama_server"])
         return self.runtime.find_required_file(installed, "llama-server.exe")
 
+    def prepare_transcription_assets(self, model_id: str) -> Path:
+        """Install the media runtime and selected Whisper model before the first job."""
+        self.prepare_media_runtime()
+        return self.models.ensure(model_id)
+
     def transcribe(self, source: Path, output_dir: Path, options: TranscriptionOptions,
                    formats: tuple[str, ...] = ("srt",), collision_policy: str = "rename") -> list[Path]:
         ffmpeg_bin = self.prepare_media_runtime()

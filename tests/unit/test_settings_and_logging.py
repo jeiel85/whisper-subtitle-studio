@@ -21,6 +21,12 @@ def test_settings_migrates_legacy_interactive_overwrite_to_safe_rename(tmp_path:
     assert Settings.load(path).subtitle["overwrite_policy"] == "rename"
 
 
+def test_settings_defaults_first_run_asset_preparation_to_pending(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"schema_version": 1, "translation": {}}', encoding="utf-8")
+    assert Settings.load(path).startup["transcription_assets_ready"] is False
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only by product policy")
 def test_settings_protects_translation_api_key(tmp_path: Path) -> None:
     settings = Settings()

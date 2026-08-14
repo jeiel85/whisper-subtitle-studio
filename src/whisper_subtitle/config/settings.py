@@ -18,6 +18,7 @@ class Settings:
     })
     folder: dict[str, object] = field(default_factory=lambda: {"recursive": True})
     privacy: dict[str, object] = field(default_factory=lambda: {"telemetry": False})
+    startup: dict[str, object] = field(default_factory=lambda: {"transcription_assets_ready": False})
 
     @classmethod
     def load(cls, path: Path) -> Settings:
@@ -32,6 +33,7 @@ class Settings:
             translation=cast(dict[str, object], data["translation"]),
             folder=cast(dict[str, object], data.get("folder", cls().folder)),
             privacy=cast(dict[str, object], data.get("privacy", cls().privacy)),
+            startup=cast(dict[str, object], data.get("startup", cls().startup)),
         )
 
     @staticmethod
@@ -49,6 +51,8 @@ class Settings:
         if subtitle.get("overwrite_policy") == "ask":
             subtitle["overwrite_policy"] = "rename"
         data["subtitle"] = subtitle or Settings().subtitle
+        startup = dict(cast(Any, data.get("startup", {})))
+        data["startup"] = startup or Settings().startup
         data["schema_version"] = 1
         data.pop("schemaVersion", None)
         return data
