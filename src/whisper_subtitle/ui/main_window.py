@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import sys
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -18,7 +19,7 @@ from whisper_subtitle.transcription.engine import (
 def run_gui() -> int:
     try:
         from PySide6.QtCore import Qt, QThread, QTimer, Signal
-        from PySide6.QtGui import QFont
+        from PySide6.QtGui import QFont, QIcon
         from PySide6.QtWidgets import (
             QAbstractItemView,
             QApplication,
@@ -1211,6 +1212,8 @@ def run_gui() -> int:
             event.acceptProposedAction()
 
     app = QApplication([])
+    resources_root = Path(getattr(sys, "_MEIPASS", Path(__file__).parents[3])) / "resources"
+    app.setWindowIcon(QIcon(str(resources_root / "app-icon.ico")))
     app.setFont(QFont("Segoe UI", 10))
     window = SubtitleWindow()
     window.show()

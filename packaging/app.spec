@@ -26,5 +26,13 @@ a = Analysis(
     noarchive=False,
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="WhisperSubtitleStudio", console=False)
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="WhisperSubtitleStudio",
+    console=False,
+    icon=str(project_root / "resources" / "app-icon.ico"),
+)
 coll = COLLECT(exe, a.binaries, a.datas, name="WhisperSubtitleStudio")
