@@ -158,6 +158,7 @@ class SubtitleApplication:
     async def translate_project(
         self, project_path: Path, provider: TranslationProvider, target_language: str = "ko",
         stage_callback: Callable[[str], None] | None = None,
+        progress_callback: Callable[[str, float], None] | None = None,
     ) -> Path:
         """Translate a saved project and atomically write its target-language SRT."""
         if stage_callback:
@@ -167,7 +168,9 @@ class SubtitleApplication:
         try:
             if stage_callback:
                 stage_callback("한국어 번역 중")
-            translated = await TranslationService(provider, database).translate(project.segments, target_language)
+            translated = await TranslationService(provider, database).translate(
+                project.segments, target_language, progress_callback=progress_callback,
+            )
         finally:
             database.close()
         if stage_callback:

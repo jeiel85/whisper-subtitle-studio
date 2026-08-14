@@ -52,7 +52,7 @@ def run_gui() -> int:
         completed = Signal(str, str)
         failed = Signal(str, str)
         cancelled = Signal(str)
-        progress = Signal(str, int)
+        progress = Signal(str, int, str)
         stage = Signal(str, str)
 
         def __init__(self, source: Path, output_dir: Path, options: TranscriptionOptions, formats: list[str]) -> None:
@@ -73,7 +73,10 @@ def run_gui() -> int:
             return True
 
         def _report_progress(self, progress: float) -> None:
-            self.progress.emit(str(self.source), round(progress * 100))
+            self.progress.emit(str(self.source), round(progress * 100), "음성 인식 및 자막 구간 분석 중")
+
+        def _report_translation_progress(self, stage: str, progress: float) -> None:
+            self.progress.emit(str(self.source), round(progress * 100), stage)
 
         def run(self) -> None:
             try:
@@ -117,6 +120,7 @@ def run_gui() -> int:
                             asyncio.run(application.translate_project(
                                 current_project, LocalLlamaTranslator(server.port, model),
                                 stage_callback=lambda detail: self.stage.emit(str(self.source), detail),
+                                progress_callback=self._report_translation_progress,
                             ))
                         finally:
                             server.stop()
@@ -124,6 +128,7 @@ def run_gui() -> int:
                         asyncio.run(application.translate_project(
                             current_project, OpenAICompatibleTranslator(base_url, api_key, model),
                             stage_callback=lambda detail: self.stage.emit(str(self.source), detail),
+                            progress_callback=self._report_translation_progress,
                         ))
                 language = outputs[0].stem.split(".")[-1] if outputs else "unknown"
                 self.completed.emit(str(self.source), language)
@@ -1023,7 +1028,7 @@ def run_gui() -> int:
                 worker.failed.connect(lambda source_name, message, row=item: self._failed(row, source_name, message))
                 worker.cancelled.connect(lambda source_name, row=item: self._cancelled(row, source_name))
                 worker.stage.connect(lambda source_name, stage, row=item: self._stage(row, source_name, stage))
-                worker.progress.connect(lambda source_name, percent, row=item: self._progress(row, source_name, percent))
+                worker.progress.connect(lambda source_name, percent, detail, row=item: self._progress(row, source_name, percent, detail))
                 worker.finished.connect(lambda current=worker, row=item: self._release_worker(row, current))
                 self._workers.append(worker)
                 self._workers_by_item[id(item)] = worker
@@ -1060,11 +1065,12 @@ def run_gui() -> int:
             self.statusBar().showMessage(f"작업 취소됨: {Path(source).name}")
             self._enable_start_if_ready()
 
-        def _progress(self, item: QTreeWidgetItem, source: str, percent: int) -> None:
-            item.setText(2, "음성 인식 및 자막 구간 분석 중")
+        def _progress(self, item: QTreeWidgetItem, source: str, percent: int, detail: str) -> None:
+            item.setText(2, detail)
             self._set_progress(item, percent)
             if (job := self._job_by_item.get(id(item))) is not None:
-                self._jobs.update_checkpoint(job, percent / 100, stage="transcription")
+                stage = "translation" if "번역" in detail else "transcription"
+                self._jobs.update_checkpoint(job, percent / 100, stage=stage)
 
         def _stage(self, item: QTreeWidgetItem, source: str, stage: str) -> None:
             item.setText(2, stage)

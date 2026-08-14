@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from whisper_subtitle.domain.models import SubtitleSegment
 from whisper_subtitle.persistence.database import Database
 from whisper_subtitle.translation.pipeline import (
@@ -22,9 +24,12 @@ class TranslationService:
         target_language: str = "ko",
         style: str = "natural",
         review: bool = True,
+        progress_callback: Callable[[str, float], None] | None = None,
     ) -> list[SubtitleSegment]:
         if not segments:
             return []
+        report = progress_callback or (lambda _stage, _value: None)
+        report("번역 캐시와 용어집 확인 중", 0.0)
         source_language = segments[0].language
         glossary = [GlossaryEntry(str(row["source_term"]), str(row["target_term"]), bool(row["case_sensitive"]))
                     for row in self.database.active_glossary(source_language, target_language)]
@@ -36,16 +41,21 @@ class TranslationService:
                 translations[segment.id] = cached
             else:
                 misses.append(segment)
-        for chunk in build_chunks(misses):
+        chunks = build_chunks(misses)
+        for index, chunk in enumerate(chunks, 1):
             request = TranslationRequest(source_language, target_language,
                 [{"id": item.id, "text": item.source_text} for item in chunk.segments], style)
             translations.update(await self.provider.translate(request))
+            report(f"한국어 번역 중 ({index}/{len(chunks)} 묶음)", 0.1 + 0.6 * index / max(1, len(chunks)))
+        report("용어집 적용 및 번역 결과 정리 중", 0.72)
         translated = attach_translations(segments, translations, glossary)
         qa = TranslationQA()
+        report("검토가 필요한 자막 구간 분석 중", 0.78)
         reviewer_ids = select_for_review(segments, translated)
         if review and reviewer_ids:
             candidates = [segment for segment in segments if segment.id in reviewer_ids]
-            for chunk in build_chunks(candidates):
+            review_chunks = build_chunks(candidates)
+            for index, chunk in enumerate(review_chunks, 1):
                 request = TranslationRequest(
                     source_language,
                     target_language,
@@ -53,10 +63,13 @@ class TranslationService:
                     f"{style}; reviewer: correct meaning, naturalness, protected tokens and glossary compliance",
                 )
                 translations.update(await self.provider.translate(request))
+                report(f"번역 품질 재검토 중 ({index}/{len(review_chunks)} 묶음)", 0.8 + 0.1 * index / max(1, len(review_chunks)))
             translated = attach_translations(segments, translations, glossary)
+        report("번역 품질 검증 중", 0.92)
         errors = qa.validate(segments, translated, glossary)
         if errors:
             raise ValueError("translation QA failed: " + "; ".join(errors))
+        report("번역 캐시 저장 중", 0.96)
         for source, translated_segment in zip(segments, translated):
             self.database.remember_translation(
                 source_language,
@@ -65,4 +78,5 @@ class TranslationService:
                 translated_segment.translated_text or "",
                 approved=False,
             )
+        report("번역 결과 저장 준비 완료", 1.0)
         return translated
