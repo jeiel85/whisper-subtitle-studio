@@ -322,7 +322,7 @@ def run_gui() -> int:
             add_file.clicked.connect(self._choose_files)
             add_folder = QPushButton("폴더 추가")
             add_folder.clicked.connect(self._choose_folder)
-            open_project = QPushButton("프로젝트 열기")
+            open_project = QPushButton("자막 프로젝트 열기")
             open_project.clicked.connect(self._open_project)
             manage_models = QPushButton("모델 관리")
             manage_models.clicked.connect(self._open_model_manager)
@@ -595,7 +595,7 @@ def run_gui() -> int:
                 from whisper_subtitle.ui.editor import open_project_editor
                 open_project_editor(self, Path(path))
             except (OSError, ValueError, KeyError) as exc:
-                QMessageBox.warning(self, "프로젝트 열기 실패", str(exc))
+                QMessageBox.warning(self, "자막 프로젝트 열기 실패", str(exc))
 
         def _open_model_manager(self) -> None:
             application = SubtitleApplication(self._paths)
