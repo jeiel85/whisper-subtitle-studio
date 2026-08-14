@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from whisper_subtitle.models.catalog import CatalogError, load_catalog
+from whisper_subtitle.util.progress import SilentProgress
 
 
 class ModelInstallError(RuntimeError):
@@ -45,4 +46,4 @@ class WhisperModelManager:
     def _hub_download(**kwargs: Any) -> str:
         from huggingface_hub import snapshot_download
 
-        return str(snapshot_download(**kwargs))
+        return str(snapshot_download(**kwargs, tqdm_class=SilentProgress))

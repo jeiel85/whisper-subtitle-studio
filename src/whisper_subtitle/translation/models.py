@@ -5,6 +5,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from whisper_subtitle.util.progress import SilentProgress
+
 
 class TranslationModelError(RuntimeError):
     pass
@@ -41,4 +43,4 @@ class TranslationModelManager:
     def _hub_download(**kwargs: Any) -> str:
         from huggingface_hub import hf_hub_download
 
-        return str(hf_hub_download(**kwargs))
+        return str(hf_hub_download(**kwargs, tqdm_class=SilentProgress))
