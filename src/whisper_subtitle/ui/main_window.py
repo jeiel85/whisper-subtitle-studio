@@ -369,6 +369,8 @@ def run_gui() -> int:
             actions.setSpacing(8)
             remove = QPushButton("선택 제거")
             remove.clicked.connect(self._remove_selected)
+            clear_all = QPushButton("전체 삭제")
+            clear_all.clicked.connect(self._clear_queue)
             select_audio = QPushButton("오디오 트랙 선택")
             select_audio.clicked.connect(self._select_audio_for_selected)
             up = QPushButton("순서 위로")
@@ -386,7 +388,7 @@ def run_gui() -> int:
             self.start = QPushButton("자막 생성 시작")
             self.start.setObjectName("primary")
             self.start.clicked.connect(self._start_jobs)
-            queue_actions = (remove, select_audio, up, down)
+            queue_actions = (remove, clear_all, select_audio, up, down)
             execution_actions = (self.pause, self.cancel, stop_all, self.retry)
             for button in (*queue_actions, *execution_actions, self.start):
                 button.setMinimumWidth(button.sizeHint().width())
@@ -394,8 +396,8 @@ def run_gui() -> int:
                 actions.addWidget(button, 0, column)
             for column, button in enumerate(execution_actions):
                 actions.addWidget(button, 1, column)
-            actions.setColumnStretch(4, 1)
-            actions.addWidget(self.start, 1, 5)
+            actions.setColumnStretch(5, 1)
+            actions.addWidget(self.start, 1, 6)
             layout.addLayout(actions)
             return panel
 
@@ -922,6 +924,39 @@ def run_gui() -> int:
             self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
             self._refresh_runtime_status()
 
+        def _clear_queue(self) -> None:
+            if self.queue.topLevelItemCount() == 0:
+                return
+            if any(worker.isRunning() for worker in self._workers_by_item.values()):
+                QMessageBox.information(self, "전체 삭제", "진행 중인 작업이 있습니다. 전체 중지 후 다시 시도하세요.")
+                return
+            confirmed = QMessageBox.question(
+                self,
+                "대기열 전체 삭제",
+                "대기열의 모든 작업을 삭제할까요? 원본 미디어와 생성된 자막 파일은 삭제되지 않습니다.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            ) == QMessageBox.StandardButton.Yes
+            if not confirmed:
+                return
+            for index in reversed(range(self.queue.topLevelItemCount())):
+                item = self.queue.topLevelItem(index)
+                if item is None:
+                    continue
+                job = self._job_by_item.pop(id(item), None)
+                if job is not None:
+                    if job.state.value in {"queued", "paused"}:
+                        self._jobs.request_cancel(job)
+                    try:
+                        self._jobs.remove(job)
+                    except ValueError:
+                        self._job_by_item[id(item)] = job
+                        continue
+                self.queue.takeTopLevelItem(index)
+            self.drop_label.setVisible(self.queue.topLevelItemCount() == 0)
+            self._refresh_runtime_status()
+            self.statusBar().showMessage("대기열을 모두 삭제했습니다.")
+
         def _move_selected(self, offset: int) -> None:
             items = self.queue.selectedItems()
             if len(items) != 1:
@@ -1070,6 +1105,7 @@ def run_gui() -> int:
         def _failed(self, item: QTreeWidgetItem, source: str, message: str) -> None:
             item.setText(2, "실패")
             item.setToolTip(2, message)
+            self._stop_activity(item, "실패")
             from whisper_subtitle.jobs.state import JobState
 
             if (job := self._job_by_item.get(id(item))) is not None:
@@ -1081,6 +1117,7 @@ def run_gui() -> int:
 
         def _cancelled(self, item: QTreeWidgetItem, source: str) -> None:
             item.setText(2, "취소됨")
+            self._stop_activity(item, "취소됨")
             self.statusBar().showMessage(f"작업 취소됨: {Path(source).name}")
             self._enable_start_if_ready()
 
@@ -1107,6 +1144,16 @@ def run_gui() -> int:
                 widget.setRange(0, 100)
                 widget.setValue(value)
                 widget.setFormat(f"{value}% · 진행 중 · 00:00")
+
+        def _stop_activity(self, item: QTreeWidgetItem, label: str) -> None:
+            self._activity_started.pop(id(item), None)
+            self._progress_by_item.pop(id(item), None)
+            widget = self.queue.itemWidget(item, 3)
+            if isinstance(widget, QProgressBar):
+                current_value = widget.value() if widget.maximum() else 0
+                widget.setRange(0, 100)
+                widget.setValue(max(0, current_value))
+                widget.setFormat(label)
 
         def _refresh_activity_indicators(self) -> None:
             self._activity_tick = (self._activity_tick + 1) % 4

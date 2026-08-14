@@ -14,6 +14,8 @@ def test_model_manager_downloads_pinned_snapshot(tmp_path: Path) -> None:
     snapshot.mkdir()
     (snapshot / "model.bin").write_bytes(b"model")
     (snapshot / "config.json").write_text("{}", encoding="utf-8")
+    (snapshot / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (snapshot / "vocabulary.json").write_text("{}", encoding="utf-8")
     received: dict[str, object] = {}
 
     def downloader(**kwargs: object) -> str:

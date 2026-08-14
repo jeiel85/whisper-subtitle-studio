@@ -33,14 +33,18 @@ class WhisperModelManager:
             downloader = self._downloader or self._hub_download
             path = downloader(
                 repo_id=str(entry["repo"]), revision=str(entry["revision"]),
-                cache_dir=str(self.cache_root), allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.txt"],
+                cache_dir=str(self.cache_root),
+                allow_patterns=["config.json", "model.bin", "preprocessor_config.json", "tokenizer.json", "vocabulary.txt", "vocabulary.json"],
                 progress_callback=progress_callback,
             )
         except Exception as exc:
             raise ModelInstallError(f"Whisper model download failed: {exc}") from exc
         result = Path(path)
-        if not (result / "model.bin").is_file() or not (result / "config.json").is_file():
-            raise ModelInstallError("Whisper model snapshot is incomplete")
+        required_files = ("model.bin", "config.json", "tokenizer.json")
+        if any(not (result / name).is_file() for name in required_files) or not any(
+            (result / name).is_file() for name in ("vocabulary.txt", "vocabulary.json")
+        ):
+            raise ModelInstallError("Whisper model snapshot is incomplete; re-prepare the selected model")
         return result
 
     @staticmethod
