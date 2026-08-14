@@ -345,7 +345,8 @@ def run_gui() -> int:
             self.queue.setColumnWidth(2, 160)
             self.queue.setColumnWidth(3, 150)
             layout.addWidget(self.queue, 1)
-            actions = QGridLayout()
+            actions = QHBoxLayout()
+            actions.setSpacing(8)
             remove = QPushButton("선택 제거")
             remove.clicked.connect(self._remove_selected)
             select_audio = QPushButton("오디오 트랙 선택")
@@ -365,13 +366,19 @@ def run_gui() -> int:
             self.start = QPushButton("자막 생성 시작")
             self.start.setObjectName("primary")
             self.start.clicked.connect(self._start_jobs)
-            for column, button in enumerate((remove, select_audio, up, down, self.pause)):
-                actions.addWidget(button, 0, column)
-            for column, button in enumerate((self.cancel, stop_all, self.retry)):
-                actions.addWidget(button, 1, column)
-            for column in range(5):
-                actions.setColumnStretch(column, 1)
-            actions.addWidget(self.start, 1, 4)
+            queue_actions = QHBoxLayout()
+            queue_actions.setSpacing(8)
+            for button in (remove, select_audio, up, down):
+                queue_actions.addWidget(button)
+            execution_actions = QHBoxLayout()
+            execution_actions.setSpacing(8)
+            for button in (self.pause, self.cancel, stop_all, self.retry):
+                execution_actions.addWidget(button)
+            actions.addLayout(queue_actions)
+            actions.addSpacing(16)
+            actions.addLayout(execution_actions)
+            actions.addStretch()
+            actions.addWidget(self.start)
             layout.addLayout(actions)
             return panel
 
