@@ -66,8 +66,13 @@ class SubtitleApplication:
         return self.models.ensure(model_id, lambda value: progress_callback(f"Whisper {model_id} 다운로드", value))
 
     def transcribe(self, source: Path, output_dir: Path, options: TranscriptionOptions,
-                   formats: tuple[str, ...] = ("srt",), collision_policy: str = "rename",
+                   formats: tuple[str, ...] = ("srt",), collision_policy: str = "skip",
                    stage_callback: Callable[[str], None] | None = None) -> list[Path]:
+        existing_project = project_path(source, output_dir)
+        if collision_policy == "skip" and existing_project.exists():
+            if stage_callback:
+                stage_callback("기존 자막 프로젝트가 있어 재생성하지 않고 건너뜀")
+            return []
         if stage_callback:
             stage_callback("FFmpeg 실행 환경 확인 중")
         ffmpeg_bin = self.prepare_media_runtime()

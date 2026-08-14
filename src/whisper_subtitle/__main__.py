@@ -28,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
     transcribe.add_argument("--audio-stream", type=int, help="ffprobe audio stream index for multi-track media")
     transcribe.add_argument("--format", choices=("srt", "vtt", "txt", "json"), default="srt")
     transcribe.add_argument("--recursive", action="store_true")
-    transcribe.add_argument("--collision", choices=("skip", "overwrite", "rename"), default="rename")
+    transcribe.add_argument("--collision", choices=("skip", "overwrite", "rename"), default="skip")
     transcribe.add_argument("--translate", choices=("ko",), help="translate source subtitles to Korean (provider configuration required)")
     transcribe.add_argument("--translation-base-url", help="opt-in OpenAI-compatible endpoint")
     transcribe.add_argument("--translation-model", help="provider model name")

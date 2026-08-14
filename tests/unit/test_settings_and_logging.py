@@ -15,10 +15,16 @@ def test_settings_migrates_camel_case(tmp_path: Path) -> None:
     assert Settings.load(path).translation["target_language"] == "ko"
 
 
-def test_settings_migrates_legacy_interactive_overwrite_to_safe_rename(tmp_path: Path) -> None:
+def test_settings_migrates_legacy_collision_choices_to_skip(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     path.write_text('{"schema_version": 1, "subtitle": {"overwrite_policy":"ask"}}', encoding="utf-8")
-    assert Settings.load(path).subtitle["overwrite_policy"] == "rename"
+    assert Settings.load(path).subtitle["overwrite_policy"] == "skip"
+    path.write_text('{"schema_version": 1, "subtitle": {"overwrite_policy":"rename"}}', encoding="utf-8")
+    assert Settings.load(path).subtitle["overwrite_policy"] == "skip"
+
+
+def test_settings_defaults_to_preserving_existing_subtitles() -> None:
+    assert Settings().subtitle["overwrite_policy"] == "skip"
 
 
 def test_settings_defaults_first_run_asset_preparation_to_pending(tmp_path: Path) -> None:

@@ -8,9 +8,9 @@ from typing import Any, cast
 
 @dataclass
 class Settings:
-    schema_version: int = 1
+    schema_version: int = 2
     transcription: dict[str, object] = field(default_factory=lambda: {"model": "base", "language": "auto", "device": "auto", "vad": True, "word_timestamps": True})
-    subtitle: dict[str, object] = field(default_factory=lambda: {"formats": ["srt"], "overwrite_policy": "rename"})
+    subtitle: dict[str, object] = field(default_factory=lambda: {"formats": ["srt"], "overwrite_policy": "skip"})
     translation: dict[str, object] = field(default_factory=lambda: {
         "enabled": False, "target_language": "ko", "output_suffix": "kr",
         "provider": "openai_compatible", "quality": "balanced", "base_url": "",
@@ -39,7 +39,7 @@ class Settings:
     @staticmethod
     def _migrate(data: dict[str, object]) -> dict[str, object]:
         version = int(cast(Any, data.get("schema_version", data.get("schemaVersion", 1))))
-        if version > 1:
+        if version > 2:
             raise ValueError("settings file was created by a newer version")
         translation = dict(cast(Any, data.get("translation", {})))
         if "targetLanguage" in translation:
@@ -48,12 +48,12 @@ class Settings:
             translation["output_suffix"] = translation.pop("outputSuffix")
         data["translation"] = translation or Settings().translation
         subtitle = dict(cast(Any, data.get("subtitle", {})))
-        if subtitle.get("overwrite_policy") == "ask":
-            subtitle["overwrite_policy"] = "rename"
+        if version < 2 and subtitle.get("overwrite_policy") in {"ask", "rename"}:
+            subtitle["overwrite_policy"] = "skip"
         data["subtitle"] = subtitle or Settings().subtitle
         startup = dict(cast(Any, data.get("startup", {})))
         data["startup"] = startup or Settings().startup
-        data["schema_version"] = 1
+        data["schema_version"] = 2
         data.pop("schemaVersion", None)
         return data
 
