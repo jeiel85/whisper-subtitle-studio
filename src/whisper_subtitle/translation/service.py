@@ -11,7 +11,11 @@ from whisper_subtitle.translation.pipeline import (
     build_chunks,
     select_for_review,
 )
-from whisper_subtitle.translation.providers import TranslationProvider, TranslationRequest
+from whisper_subtitle.translation.providers import (
+    TranslationProvider,
+    TranslationProviderError,
+    TranslationRequest,
+)
 
 
 class TranslationService:
@@ -45,7 +49,7 @@ class TranslationService:
         for index, chunk in enumerate(chunks, 1):
             request = TranslationRequest(source_language, target_language,
                 [{"id": item.id, "text": item.source_text} for item in chunk.segments], style)
-            translations.update(await self.provider.translate(request))
+            translations.update(await self._translate_with_recovery(request, report))
             report(f"한국어 번역 중 ({index}/{len(chunks)} 묶음)", 0.1 + 0.6 * index / max(1, len(chunks)))
         report("용어집 적용 및 번역 결과 정리 중", 0.72)
         translated = attach_translations(segments, translations, glossary)
@@ -62,7 +66,7 @@ class TranslationService:
                     [{"id": item.id, "text": item.source_text} for item in chunk.segments],
                     f"{style}; reviewer: correct meaning, naturalness, protected tokens and glossary compliance",
                 )
-                translations.update(await self.provider.translate(request))
+                translations.update(await self._translate_with_recovery(request, report))
                 report(f"번역 품질 재검토 중 ({index}/{len(review_chunks)} 묶음)", 0.8 + 0.1 * index / max(1, len(review_chunks)))
             translated = attach_translations(segments, translations, glossary)
         report("번역 품질 검증 중", 0.92)
@@ -80,3 +84,33 @@ class TranslationService:
             )
         report("번역 결과 저장 준비 완료", 1.0)
         return translated
+
+    async def _translate_with_recovery(
+        self,
+        request: TranslationRequest,
+        report: Callable[[str, float], None],
+    ) -> dict[int, str]:
+        """Recover from local models that renumber IDs in a batch response.
+
+        Segment IDs are used to preserve timestamps and must never be guessed for
+        a batch.  Retrying each segment separately makes the correspondence
+        unambiguous while preserving a real error for malformed single replies.
+        """
+        try:
+            return await self.provider.translate(request)
+        except TranslationProviderError as exc:
+            if len(request.segments) <= 1 or str(exc) != "provider changed segment IDs or count":
+                raise
+
+        total = len(request.segments)
+        recovered: dict[int, str] = {}
+        for index, segment in enumerate(request.segments, 1):
+            report(f"번역 응답 복구 중: 개별 구간 재시도 ({index}/{total})", 0.1)
+            single_request = TranslationRequest(
+                request.source_language,
+                request.target_language,
+                [segment],
+                request.style,
+            )
+            recovered.update(await self.provider.translate(single_request))
+        return recovered

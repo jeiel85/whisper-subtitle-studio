@@ -24,6 +24,37 @@ class TranslationProvider(Protocol):
     async def translate(self, request: TranslationRequest) -> dict[int, str]: ...
 
 
+def validate_translations(payload: Any, request: TranslationRequest) -> dict[int, str]:
+    """Validate a provider response while tolerating a meaningless singleton ID.
+
+    Some local OpenAI-compatible models return a correct single translation but
+    renumber its only ID.  With exactly one requested segment the association is
+    unambiguous, so retain the translation and restore the application's ID.
+    Multi-segment responses remain strict; the service can retry those safely as
+    one-segment requests instead of guessing their correspondence.
+    """
+    items = payload["segments"]
+    if not isinstance(items, list):
+        raise TranslationProviderError("translation provider response has no segment list")
+
+    result: dict[int, str] = {}
+    for item in items:
+        identifier = int(str(item["id"]))
+        translation = str(item["translation"]).strip()
+        if not translation:
+            raise TranslationProviderError("translation provider returned an empty translation")
+        if identifier in result:
+            raise TranslationProviderError("provider returned duplicate segment IDs")
+        result[identifier] = translation
+
+    expected = [int(str(item["id"])) for item in request.segments]
+    if len(expected) == 1 and len(result) == 1:
+        return {expected[0]: next(iter(result.values()))}
+    if set(result) != set(expected) or len(result) != len(expected):
+        raise TranslationProviderError("provider changed segment IDs or count")
+    return result
+
+
 class OpenAICompatibleTranslator:
     """Opt-in text-only provider. The endpoint must return schema-constrained JSON."""
 
@@ -72,11 +103,7 @@ class OpenAICompatibleTranslator:
             )
             content: str = response.json()["choices"][0]["message"]["content"]
             payload: Any = json.loads(content)
-            result = {int(str(item["id"])): str(item["translation"]) for item in payload["segments"]}
-            expected = {int(str(item["id"])) for item in request.segments}
-            if set(result) != expected:
-                raise TranslationProviderError("provider changed segment IDs or count")
-            return result
+            return validate_translations(payload, request)
         except (httpx.HTTPError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise TranslationProviderError(f"translation provider response invalid: {exc}") from exc
 
@@ -135,9 +162,6 @@ class CustomHttpTranslator:
                 response = await client.post(self.url, headers=self.headers, json={"source_language": request.source_language, "target_language": request.target_language, "style": request.style, "segments": request.segments})
                 response.raise_for_status()
             payload: Any = response.json()
-            result = {int(str(item["id"])): str(item["translation"]) for item in payload["segments"]}
-            if set(result) != {int(str(item["id"])) for item in request.segments}:
-                raise TranslationProviderError("provider changed segment IDs or count")
-            return result
+            return validate_translations(payload, request)
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
             raise TranslationProviderError(f"custom translation provider response invalid: {exc}") from exc
