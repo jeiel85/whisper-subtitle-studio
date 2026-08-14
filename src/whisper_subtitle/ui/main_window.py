@@ -207,6 +207,7 @@ def run_gui() -> int:
             self.setMinimumSize(1080, 700)
             self.resize(1240, 790)
             self._build_ui()
+            self.model.currentIndexChanged.connect(self._persist_selected_model)
             self._activity_timer = QTimer(self)
             self._activity_timer.setInterval(500)
             self._activity_timer.timeout.connect(self._refresh_activity_indicators)
@@ -219,7 +220,7 @@ def run_gui() -> int:
         def _start_initial_preparation(self) -> None:
             if bool(self._settings.startup.get("transcription_assets_ready", False)):
                 return
-            model_id = "base"
+            model_id = ["small", "base", "medium", "large-v3"][self.model.currentIndex()]
             worker = PreparationWorker(self._paths, "startup", model_id)
             self._initial_preparation_pending = True
             self._workers.append(worker)
@@ -488,6 +489,10 @@ def run_gui() -> int:
             self._settings.translation["provider"] = "local" if self.translation_provider.currentIndex() == 0 else "openai_compatible"
             self._settings.save(self._paths.settings_file)
 
+        def _persist_selected_model(self, _index: int) -> None:
+            self._settings.transcription["model"] = ["small", "base", "medium", "large-v3"][self.model.currentIndex()]
+            self._settings.save(self._paths.settings_file)
+
         def _translation_ready(self) -> bool:
             if self.translation_provider.currentIndex() == 0:
                 return True
@@ -630,7 +635,9 @@ def run_gui() -> int:
             form.addRow("데이터 폴더", QLabel(str(self._paths.root)))
             layout.addLayout(form)
             actions = QHBoxLayout()
-            model_choice = self._combo(["tiny", "base", "small", "medium", "large-v3"], 1)
+            managed_models = ["tiny", "base", "small", "medium", "large-v3"]
+            selected_model = str(self._settings.transcription.get("model", "base"))
+            model_choice = self._combo(managed_models, managed_models.index(selected_model) if selected_model in managed_models else 1)
             install_whisper = QPushButton("Whisper 모델 준비")
             delete_whisper = QPushButton("선택 모델 삭제")
             install_ffmpeg = QPushButton("FFmpeg 준비")
@@ -659,6 +666,14 @@ def run_gui() -> int:
             progress_bar.setValue(0)
             progress_bar.setVisible(False)
             layout.addWidget(progress_bar)
+
+            def select_whisper_model(model_id: str) -> None:
+                selectable_models = ["small", "base", "medium", "large-v3"]
+                if model_id in selectable_models:
+                    self.model.setCurrentIndex(selectable_models.index(model_id))
+                    self.statusBar().showMessage(f"자막 생성에 사용할 Whisper 모델: {model_id}")
+
+            model_choice.currentTextChanged.connect(select_whisper_model)
 
             def perform(label: str, target: str) -> None:
                 worker = PreparationWorker(self._paths, target, model_choice.currentText())
