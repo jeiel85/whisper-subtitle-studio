@@ -32,6 +32,20 @@ def test_local_runtime_finds_loopback_port() -> None:
     assert 1 <= LocalLlamaServer.available_port() <= 65535
 
 
+def test_local_runtime_recognizes_port_conflict_logs() -> None:
+    from whisper_subtitle.runtime.process import LocalLlamaServer
+
+    assert LocalLlamaServer._is_port_conflict("error: Address already in use")
+    assert not LocalLlamaServer._is_port_conflict("failed to load model")
+
+
+def test_local_runtime_uses_a_subtitle_sized_context_window(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from whisper_subtitle.runtime.process import LocalLlamaServer
+
+    server = LocalLlamaServer(tmp_path / "llama-server.exe", tmp_path / "model.gguf", 12345)
+    assert server.context_size == 4096
+
+
 def test_whisper_catalog_has_immutable_revisions() -> None:
     from whisper_subtitle.models.catalog import load_catalog
 

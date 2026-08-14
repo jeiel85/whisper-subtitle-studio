@@ -1020,8 +1020,15 @@ def run_gui() -> int:
                     item.setToolTip(2, "")
                     retried += 1
             if retried:
-                self.statusBar().showMessage(f"{retried}개 실패 작업을 재시도 대기열에 넣었습니다.")
-                self._enable_start_if_ready()
+                self._save_settings()
+                formats = [name for selected, name in ((self.srt.isChecked(), "srt"), (self.vtt.isChecked(), "vtt"), (self.txt.isChecked(), "txt"), (self.json.isChecked(), "json")) if selected]
+                if not formats:
+                    QMessageBox.warning(self, "내보내기 형식 필요", "최소 하나의 내보내기 형식을 선택하세요.")
+                    self._enable_start_if_ready()
+                    return
+                self.start.setEnabled(False)
+                self.statusBar().showMessage(f"{retried}개 실패 작업을 즉시 재시도합니다.")
+                QTimer.singleShot(0, lambda: self._start_next_job(formats))
 
         def _start_jobs(self) -> None:
             self._save_settings()
