@@ -66,9 +66,14 @@ class SubtitleApplication:
         return self.models.ensure(model_id, lambda value: progress_callback(f"Whisper {model_id} 다운로드", value))
 
     def transcribe(self, source: Path, output_dir: Path, options: TranscriptionOptions,
-                   formats: tuple[str, ...] = ("srt",), collision_policy: str = "rename") -> list[Path]:
+                   formats: tuple[str, ...] = ("srt",), collision_policy: str = "rename",
+                   stage_callback: Callable[[str], None] | None = None) -> list[Path]:
+        if stage_callback:
+            stage_callback("FFmpeg 실행 환경 확인 중")
         ffmpeg_bin = self.prepare_media_runtime()
         try:
+            if stage_callback:
+                stage_callback("미디어 정보와 오디오 트랙 분석 중")
             media = self.probe.probe(source)
             stream = next(
                 (item for item in media.audio_streams if item.index == options.audio_stream_index), None
@@ -82,24 +87,34 @@ class SubtitleApplication:
         temporary_dir: Path | None = None
         transcription_source = source
         if len(media.audio_streams) > 1 or options.audio_stream_index is not None:
+            if stage_callback:
+                stage_callback("선택한 오디오 트랙 추출 중")
             temporary_dir = Path(tempfile.mkdtemp(prefix="audio-", dir=self.paths.root / "cache"))
             transcription_source = extract_pcm(str(ffmpeg_bin / "ffmpeg.exe"), source, stream, temporary_dir / "selected.wav")
+        if stage_callback:
+            stage_callback("Whisper 모델 파일 확인 및 로드 중")
         options = TranscriptionOptions(**{
             **options.__dict__, "download_root": self.paths.root / "models" / "whisper",
             "model_path": self.models.ensure(options.model),
         })
         try:
+            if stage_callback:
+                stage_callback("음성 인식 및 자막 구간 분석 중")
             result = self.transcriber.transcribe(transcription_source, options)
         finally:
             if temporary_dir:
                 shutil.rmtree(temporary_dir, ignore_errors=True)
         outputs = []
         for fmt in formats:
+            if stage_callback:
+                stage_callback(f"{fmt.upper()} 자막 파일 저장 중")
             target = resolve_collision(subtitle_path(source, result.language, fmt, output_dir), collision_policy)
             if target is None:
                 continue
             write_subtitles(target, post_process(result.segments), fmt)
             outputs.append(target)
+        if stage_callback:
+            stage_callback("자막 프로젝트 데이터 저장 중")
         project = SubtitleProject(source, result.language, result.segments)
         project.save(project_path(source, output_dir))
         return outputs
@@ -141,21 +156,32 @@ class SubtitleApplication:
             shutil.rmtree(temporary_dir, ignore_errors=True)
 
     async def translate_project(
-        self, project_path: Path, provider: TranslationProvider, target_language: str = "ko"
+        self, project_path: Path, provider: TranslationProvider, target_language: str = "ko",
+        stage_callback: Callable[[str], None] | None = None,
     ) -> Path:
         """Translate a saved project and atomically write its target-language SRT."""
+        if stage_callback:
+            stage_callback("번역할 자막 프로젝트 읽는 중")
         project = SubtitleProject.load(project_path)
         database = Database(self.paths.database_file)
         try:
+            if stage_callback:
+                stage_callback("한국어 번역 중")
             translated = await TranslationService(provider, database).translate(project.segments, target_language)
         finally:
             database.close()
+        if stage_callback:
+            stage_callback("번역 자막 파일 저장 중")
         SubtitleProject(project.source_media, project.source_language, translated).save(project_path)
         target = subtitle_path(project.source_media, target_language, "srt", project_path.parent)
         write_subtitles(target, translated, "srt")
+        if stage_callback:
+            stage_callback("번역 품질 검사 중")
         score, warnings = TranslationQA().score(project.segments, translated)
         qa_path = project_path.with_name(f"{project_path.stem}.{target_language}.qa.json")
         temporary = qa_path.with_suffix(qa_path.suffix + ".tmp")
+        if stage_callback:
+            stage_callback("번역 진단 정보 저장 중")
         temporary.write_text(json.dumps({
             "schema_version": 1,
             "source_language": project.source_language,

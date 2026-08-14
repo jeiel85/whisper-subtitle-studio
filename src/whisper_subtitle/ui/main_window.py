@@ -78,7 +78,7 @@ def run_gui() -> int:
             try:
                 from dataclasses import replace
 
-                self.stage.emit(str(self.source), "미디어 분석 준비 중")
+                self.stage.emit(str(self.source), "작업 환경을 초기화하는 중")
                 application = SubtitleApplication()
                 try:
                     application.prepare_media_runtime()
@@ -89,9 +89,9 @@ def run_gui() -> int:
                     self.options, cancel_event=self.cancel_event, pause_event=self.pause_event,
                     progress_callback=self._report_progress, duration_ms=duration_ms,
                 )
-                self.stage.emit(str(self.source), "모델 로드 및 자막 생성 중")
                 outputs = application.transcribe(
                     self.source, self.output_dir, options, tuple(self.formats), self.collision_policy,
+                    stage_callback=lambda detail: self.stage.emit(str(self.source), detail),
                 )
                 if self.translation_config is not None:
                     from whisper_subtitle.runtime.process import LocalLlamaServer
@@ -105,21 +105,24 @@ def run_gui() -> int:
 
                     current_project = project_path(self.source, self.output_dir)
                     if provider_kind == "local":
-                        self.stage.emit(str(self.source), "로컬 번역 엔진 준비 중")
+                        self.stage.emit(str(self.source), "로컬 번역 엔진과 모델 준비 중")
                         server = LocalLlamaServer(
                             application.prepare_llama_runtime(), application.translation_models.ensure(model),
                             LocalLlamaServer.available_port(),
                         )
                         try:
                             server.start()
-                            self.stage.emit(str(self.source), "한국어 번역 중")
-                            asyncio.run(application.translate_project(current_project, LocalLlamaTranslator(server.port, model)))
+                            self.stage.emit(str(self.source), "로컬 번역 서버 연결 확인 중")
+                            asyncio.run(application.translate_project(
+                                current_project, LocalLlamaTranslator(server.port, model),
+                                stage_callback=lambda detail: self.stage.emit(str(self.source), detail),
+                            ))
                         finally:
                             server.stop()
                     else:
-                        self.stage.emit(str(self.source), "한국어 번역 중")
                         asyncio.run(application.translate_project(
-                            current_project, OpenAICompatibleTranslator(base_url, api_key, model)
+                            current_project, OpenAICompatibleTranslator(base_url, api_key, model),
+                            stage_callback=lambda detail: self.stage.emit(str(self.source), detail),
                         ))
                 language = outputs[0].stem.split(".")[-1] if outputs else "unknown"
                 self.completed.emit(str(self.source), language)
@@ -1049,7 +1052,7 @@ def run_gui() -> int:
             self._enable_start_if_ready()
 
         def _progress(self, item: QTreeWidgetItem, source: str, percent: int) -> None:
-            item.setText(2, "자막 생성 중")
+            item.setText(2, "음성 인식 및 자막 구간 분석 중")
             self._set_progress(item, percent)
             if (job := self._job_by_item.get(id(item))) is not None:
                 self._jobs.update_checkpoint(job, percent / 100, stage="transcription")
