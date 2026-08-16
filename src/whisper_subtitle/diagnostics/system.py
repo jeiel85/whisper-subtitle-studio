@@ -77,6 +77,7 @@ def _gpus() -> list[dict[str, str]]:
         completed = subprocess.run(
             [executable, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"],
             check=False, capture_output=True, text=True, timeout=10,
+            encoding="utf-8", errors="replace",
         )
         if completed.returncode:
             return []

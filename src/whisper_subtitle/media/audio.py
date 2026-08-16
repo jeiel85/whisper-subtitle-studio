@@ -41,6 +41,7 @@ def extract_pcm(
         command.extend(("-ss", f"{start_ms / 1000:.3f}", "-to", f"{end_ms / 1000:.3f}"))
     command.extend(("-i", str(source), "-map", f"0:{stream.index}", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(destination)))
     completed = subprocess.run(command, capture_output=True, text=True, check=False,
+                               encoding="utf-8", errors="replace",
                                creationflags=hidden_window_creationflags())
     if completed.returncode or not destination.is_file() or destination.stat().st_size == 0:
         raise AudioExtractionError(completed.stderr.strip() or "FFmpeg audio extraction failed")

@@ -107,6 +107,42 @@ _LOCAL_JSON_SCHEMA: dict[str, object] = {
 }
 
 
+_LANGUAGE_NAMES = {
+    "ko": "Korean",
+    "ja": "Japanese",
+    "zh": "Chinese",
+    "en": "English",
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "ru": "Russian",
+    "vi": "Vietnamese",
+    "th": "Thai",
+    "id": "Indonesian",
+    "pt": "Portuguese",
+    "it": "Italian",
+    "tr": "Turkish",
+    "ar": "Arabic",
+    "hi": "Hindi",
+}
+
+
+def _translation_system_prompt(request: TranslationRequest) -> str:
+    source_name = _LANGUAGE_NAMES.get(request.source_language, request.source_language)
+    target_name = _LANGUAGE_NAMES.get(request.target_language, request.target_language)
+    return (
+        "You are a professional subtitle translator. "
+        f"Translate the subtitle segments from {source_name} into {target_name} "
+        f"({request.target_language}). "
+        "Every segment MUST be output entirely in that target language. "
+        "Never output text in any other language: not the source language, not English, "
+        "not Chinese, not Japanese. Translate every segment; do not leave any segment untranslated. "
+        "Preserve every id and keep numbers, URLs and emails verbatim. "
+        f"Style instructions: {request.style}. "
+        "Return only JSON: {segments:[{id,translation}]}"
+    )
+
+
 class OpenAICompatibleTranslator:
     """Opt-in text-only provider. The endpoint must return schema-constrained JSON."""
 
@@ -140,11 +176,7 @@ class OpenAICompatibleTranslator:
             },
             ensure_ascii=False,
         )
-        system = (
-            "Translate subtitle segments. Preserve every id. "
-            f"Style instructions: {request.style}. "
-            "Return only JSON: {segments:[{id,translation}]}"
-        )
+        system = _translation_system_prompt(request)
         try:
             response = await self._post_with_retry(
                 {

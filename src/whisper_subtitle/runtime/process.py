@@ -86,6 +86,8 @@ class LocalLlamaServer:
             stdout=self._log_stream,
             stderr=subprocess.STDOUT,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             creationflags=hidden_window_creationflags(),
         )
 

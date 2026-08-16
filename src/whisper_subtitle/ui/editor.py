@@ -93,7 +93,7 @@ def open_project_editor(parent, project_path: Path) -> None:  # type: ignore[no-
                 provider_name = str(settings.translation.get("provider", "local"))
                 provider: TranslationProvider
                 if provider_name == "local":
-                    model = "qwen3-0.6b-q8"
+                    model = "qwen3-1.7b-q8"
                     server = LocalLlamaServer(
                         application.prepare_llama_runtime(), application.translation_models.ensure(model),
                         LocalLlamaServer.available_port(),

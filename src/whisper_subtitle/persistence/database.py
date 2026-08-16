@@ -72,27 +72,36 @@ class Database:
         )
         if self.connection.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 0:
             self.connection.execute("INSERT INTO schema_version VALUES (1)")
+        version = self.connection.execute("SELECT version FROM schema_version").fetchone()[0]
+        if version < 2:
+            self.connection.execute(
+                "UPDATE translation_memory SET model='qwen3-0.6b-q8' WHERE model IS NULL"
+            )
+            self.connection.execute("UPDATE schema_version SET version=2")
         self.connection.commit()
 
     def close(self) -> None:
         self.connection.close()
 
-    def lookup_translation(self, source_language: str, target_language: str, source_text: str) -> str | None:
+    def lookup_translation(self, source_language: str, target_language: str, source_text: str, model: str | None = None) -> str | None:
         row = self.connection.execute(
             """SELECT target_text FROM translation_memory
                WHERE source_language=? AND target_language=? AND approved=1
-               AND (source_text=? OR normalized_source=?) ORDER BY source_text=? DESC LIMIT 1""",
-            (source_language, target_language, source_text, _normalize_source(source_text), source_text),
+               AND (model IS NULL OR model=?)
+               AND (source_text=? OR normalized_source=?)
+               ORDER BY (model IS NULL) DESC, source_text=? DESC LIMIT 1""",
+            (source_language, target_language, model, source_text, _normalize_source(source_text), source_text),
         ).fetchone()
         return str(row[0]) if row else None
 
-    def remember_translation(self, source_language: str, target_language: str, source_text: str, target_text: str, approved: bool = True) -> None:
+    def remember_translation(self, source_language: str, target_language: str, source_text: str, target_text: str, approved: bool = True, model: str | None = None) -> None:
         self.connection.execute(
-            """INSERT INTO translation_memory(source_language,target_language,source_text,normalized_source,target_text,approved,created_at)
-               VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(source_language,target_language,source_text)
+            """INSERT INTO translation_memory(source_language,target_language,source_text,normalized_source,target_text,approved,created_at,model)
+               VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP,?)
+               ON CONFLICT(source_language,target_language,source_text)
                DO UPDATE SET normalized_source=excluded.normalized_source,target_text=excluded.target_text,
-               approved=excluded.approved,updated_at=CURRENT_TIMESTAMP""",
-            (source_language, target_language, source_text, _normalize_source(source_text), target_text, int(approved)),
+               approved=excluded.approved,model=excluded.model,updated_at=CURRENT_TIMESTAMP""",
+            (source_language, target_language, source_text, _normalize_source(source_text), target_text, int(approved), model),
         )
         self.connection.commit()
 

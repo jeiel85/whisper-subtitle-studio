@@ -22,6 +22,7 @@ class MediaProbe:
             raise MediaProbeError(f"media file does not exist: {path}")
         command = [self.executable, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)]
         completed = subprocess.run(command, capture_output=True, text=True, check=False,
+                                   encoding="utf-8", errors="replace",
                                    creationflags=hidden_window_creationflags())
         if completed.returncode:
             raise MediaProbeError(completed.stderr.strip() or "ffprobe failed")

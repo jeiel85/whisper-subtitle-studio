@@ -7,5 +7,14 @@
     "license": "Apache-2.0",
     "languages": ["ko", "en", "ja", "zh"],
     "quality": "balanced"
+  },
+  {
+    "id": "qwen3-1.7b-q8",
+    "repo": "Qwen/Qwen3-1.7B-GGUF",
+    "revision": "90862c4b9d2787eaed51d12237eafdfe7c5f6077",
+    "filename": "Qwen3-1.7B-Q8_0.gguf",
+    "license": "Apache-2.0",
+    "languages": ["ko", "en", "ja", "zh"],
+    "quality": "better"
   }
 ]

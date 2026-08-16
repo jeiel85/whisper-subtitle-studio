@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.local_translation:
             from whisper_subtitle.runtime.process import LocalLlamaServer
 
-            model_id = "qwen3-0.6b-q8"
+            model_id = "qwen3-1.7b-q8"
             server = LocalLlamaServer(
                 application.prepare_llama_runtime(), application.translation_models.ensure(model_id),
                 LocalLlamaServer.available_port(),

@@ -131,12 +131,25 @@ def run_gui() -> int:
                             stage_callback=lambda detail: self.stage.emit(str(self.source), detail),
                             progress_callback=self._report_translation_progress,
                         ))
-                language = outputs[0].stem.split(".")[-1] if outputs else "unknown"
+                if outputs:
+                    language = outputs[0].stem.split(".")[-1]
+                else:
+                    try:
+                        from whisper_subtitle.persistence.project import (
+                            SubtitleProject,
+                            project_path,
+                        )
+                        existing = SubtitleProject.load(project_path(self.source, self.output_dir))
+                        language = f"인식 생략 ({existing.source_language})"
+                    except (OSError, ValueError, KeyError, TypeError):
+                        language = "인식 생략"
                 self.completed.emit(str(self.source), language)
             except TranscriptionCancelled:
                 self.cancelled.emit(str(self.source))
             except (OSError, RuntimeError, TranscriptionError, ValueError) as exc:
                 self.failed.emit(str(self.source), str(exc))
+            except Exception as exc:  # noqa: BLE001 - surface unexpected failures instead of hanging the queue row
+                self.failed.emit(str(self.source), f"예기치 못한 오류: {type(exc).__name__}: {exc}")
 
     class FolderScanWorker(QThread):
         completed = Signal(object, str)
@@ -152,6 +165,8 @@ def run_gui() -> int:
                 self.completed.emit(paths, str(self.folder))
             except OSError as exc:
                 self.failed.emit(str(exc))
+            except Exception as exc:  # noqa: BLE001 - surface unexpected failures instead of hanging the folder scan
+                self.failed.emit(f"예기치 못한 오류: {type(exc).__name__}: {exc}")
 
     class PreparationWorker(QThread):
         completed = Signal(str)
@@ -174,12 +189,14 @@ def run_gui() -> int:
                     application.prepare_media_runtime(lambda value: report("FFmpeg 다운로드", value))
                 elif self.target == "translation":
                     application.prepare_llama_runtime(lambda value: report("llama.cpp 다운로드", value))
-                    application.translation_models.ensure("qwen3-0.6b-q8", lambda value: report("번역 모델 다운로드", value))
+                    application.translation_models.ensure("qwen3-1.7b-q8", lambda value: report("번역 모델 다운로드", value))
                 else:
                     raise ValueError(f"unknown preparation target: {self.target}")
                 self.completed.emit(self.target)
             except (OSError, RuntimeError, ValueError) as exc:
                 self.failed.emit(str(exc))
+            except Exception as exc:  # noqa: BLE001 - surface unexpected failures instead of hanging the preparation worker
+                self.failed.emit(f"예기치 못한 오류: {type(exc).__name__}: {exc}")
 
     class SubtitleWindow(QMainWindow):
         media_extensions = MediaScanner()
@@ -1072,7 +1089,7 @@ def run_gui() -> int:
                 if self.translation.isChecked():
                     try:
                         if self.translation_provider.currentIndex() == 0:
-                            worker.translation_config = ("local", "", "", "qwen3-0.6b-q8")
+                            worker.translation_config = ("local", "", "", "qwen3-1.7b-q8")
                         else:
                             worker.translation_config = (
                                 "remote", str(self._settings.translation["base_url"]),

@@ -40,8 +40,9 @@ class TranslationService:
                     for row in self.database.active_glossary(source_language, target_language)]
         translations: dict[int, str] = {}
         misses: list[SubtitleSegment] = []
+        cache_model = getattr(self.provider, "model", None)
         for segment in segments:
-            cached = self.database.lookup_translation(source_language, target_language, segment.source_text)
+            cached = self.database.lookup_translation(source_language, target_language, segment.source_text, cache_model)
             if cached:
                 translations[segment.id] = cached
             else:
@@ -84,6 +85,7 @@ class TranslationService:
                 source.source_text,
                 translated_segment.translated_text or "",
                 approved=not remaining,
+                model=cache_model,
             )
         report("번역 결과 저장 준비 완료", 1.0)
         return translated
